@@ -23,7 +23,7 @@ import time
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from types import UnionType
-from typing import Any, Union, get_args, get_origin, get_type_hints
+from typing import Any, Literal, Union, get_args, get_origin, get_type_hints
 
 from fastmcp.exceptions import ToolError, ValidationError
 from fastmcp.tools import ToolResult
@@ -176,6 +176,16 @@ def _annotation_text(annotation: Any) -> str:
         return annotation
     if isinstance(annotation, type):
         return annotation.__name__
+    origin = get_origin(annotation)
+    args = get_args(annotation)
+    if origin is Literal:
+        return f"Literal[{', '.join(repr(value) for value in args)}]"
+    # str() spells a factory-built Literal[...] | None as Optional[Literal[...]];
+    # write it the way a module's own annotations read.
+    if origin in (Union, UnionType) and any(get_origin(arg) is Literal for arg in args):
+        return " | ".join(
+            "None" if arg is type(None) else _annotation_text(arg) for arg in args
+        )
     return str(annotation).replace("typing_extensions.", "").replace("typing.", "")
 
 
@@ -201,8 +211,19 @@ def _takes_string_list(hint: Any) -> bool:
         return any(_takes_string_list(arg) for arg in get_args(hint))
     if origin in (list, Sequence):
         args = get_args(hint)
-        return not args or args[0] is str
+        return not args or _is_string_type(args[0])
     return False
+
+
+def _is_string_type(hint: Any) -> bool:
+    """str, or a Literal whose every value is a string: list_payrolls(type=...)
+    takes a list of Literal strings, and a bare "regular" still means
+    ["regular"]."""
+    if hint is str:
+        return True
+    return get_origin(hint) is Literal and all(
+        isinstance(value, str) for value in get_args(hint)
+    )
 
 
 def coerce_string_lists(
