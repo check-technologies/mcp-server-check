@@ -9,6 +9,7 @@ import pytest
 
 from mcp_server_check.tools.platform import (
     create_communication,
+    update_company_group,
     get_accounting_mappings,
     get_applied_for_ids_report,
     get_user,
@@ -371,6 +372,39 @@ USER = {
     "created_at": "2025-06-11T14:32:08.512946Z",
     "status": "active",
 }
+
+
+@pytest.mark.anyio
+async def test_update_company_group_label_only(mock_api, ctx):
+    mock_api.patch("/company_groups/pcg_abc").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "id": "pcg_abc",
+                "name": "renamed",
+                "companies": [],
+                "users": [],
+            },
+        )
+    )
+    result = await update_company_group(
+        ctx, "pcg_abc", label="renamed", idempotency_key="idem-1"
+    )
+    assert result["name"] == "renamed"
+    req = mock_api.patch("/company_groups/pcg_abc").calls.last.request
+    assert json.loads(req.content) == {"label": "renamed"}
+    assert req.headers["X-Idempotency-Key"] == "idem-1"
+
+
+@pytest.mark.anyio
+async def test_update_company_group_omits_unset_fields(mock_api, ctx):
+    mock_api.patch("/company_groups/pcg_abc").mock(
+        return_value=httpx.Response(200, json={"id": "pcg_abc"})
+    )
+    await update_company_group(ctx, "pcg_abc", companies=["com_1", "com_2"])
+    req = mock_api.patch("/company_groups/pcg_abc").calls.last.request
+    assert json.loads(req.content) == {"companies": ["com_1", "com_2"]}
+    assert "X-Idempotency-Key" not in req.headers
 
 
 @pytest.mark.anyio
