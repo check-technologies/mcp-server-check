@@ -4,7 +4,7 @@
 
 > **Terms of Service** — By using this MCP server to access the Check API, you agree to the [MCP Usage Terms](TERMS_OF_SERVICE.md), which are in addition to your existing agreement with Check.
 
-An [MCP](https://modelcontextprotocol.io/) server that wraps the [Check Payroll API](https://docs.checkhq.com/), providing 304 tools for managing companies, employees, contractors, payrolls, tax configuration, embedded components, and more.
+An [MCP](https://modelcontextprotocol.io/) server that wraps the [Check Payroll API](https://docs.checkhq.com/), providing 305 tools for managing companies, employees, contractors, payrolls, tax configuration, embedded components, and more.
 
 ## Quickstart
 
@@ -241,7 +241,7 @@ Then set the `CHECK_API_KEY` environment variable in your shell before running C
 
 ## Available Tools
 
-304 tools organized across 21 categories. All list tools support `limit` and `cursor` parameters for cursor-based pagination — pass the `cursor` value from a previous response to fetch the next page.
+305 tools organized across 21 categories. All list tools support `limit` and `cursor` parameters for cursor-based pagination — pass the `cursor` value from a previous response to fetch the next page.
 
 ### Companies (30 tools)
 
@@ -634,7 +634,7 @@ Enabled per partner; without access every endpoint returns not found.
 | `get_webhook_delivery` | GET | Get a webhook delivery |
 | `retry_webhook_delivery` | POST | Re-enqueue a webhook delivery (sandbox only) |
 
-### Platform (28 tools)
+### Platform (29 tools)
 
 Notifications, communications, usage, integrations, accounting, company groups, addresses, setups, and requirements.
 
@@ -668,6 +668,7 @@ Notifications, communications, usage, integrations, accounting, company groups, 
 | `list_accounting_sync_attempts` | GET | List sync attempts with status and failure reason |
 | **Company Groups** | | |
 | `list_company_groups` | GET | List company groups |
+| `update_company_group` | PATCH | Update label, companies, or users on a company group |
 | **Addresses** | | |
 | `validate_address` | POST | Validate an address |
 | **Setups** | | |

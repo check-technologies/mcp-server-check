@@ -498,6 +498,36 @@ async def list_company_groups(
     )
 
 
+async def update_company_group(
+    ctx: Ctx,
+    company_group_id: str,
+    label: str | None = None,
+    companies: list[str] | None = None,
+    users: list[str] | None = None,
+    idempotency_key: str | None = None,
+) -> dict:
+    """Update a company group's label, companies, or users.
+
+    A field left out stays unchanged. A list replaces the current membership;
+    an empty list removes all companies or users in that field.
+
+    Args:
+        company_group_id: The company group ID (e.g. "pcg_xxxxx").
+        label: The group's display name. Omit to leave unchanged.
+        companies: Company IDs (e.g. "com_xxxxx") that replace the group's
+            companies. An empty list removes all companies.
+        users: Console user IDs (e.g. "usr_xxxxx") that replace the group's
+            users. An empty list removes all users.
+        idempotency_key: Sent as the X-Idempotency-Key header to make retries safe.
+    """
+    return await check_api_patch(
+        ctx,
+        api_path("company_groups", company_group_id),
+        data=build_body({}, label=label, companies=companies, users=users),
+        headers={"X-Idempotency-Key": idempotency_key} if idempotency_key else None,
+    )
+
+
 # --- Users ---
 
 
@@ -712,3 +742,4 @@ def register(mcp: FastMCP, *, read_only: bool = False) -> None:
         add_annotated_tool(mcp, update_accounting_mappings)
         add_annotated_tool(mcp, toggle_accounting_mappings)
         add_annotated_tool(mcp, sync_accounting)
+        add_annotated_tool(mcp, update_company_group)
