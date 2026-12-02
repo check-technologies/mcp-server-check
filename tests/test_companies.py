@@ -178,6 +178,25 @@ async def test_get_company_paydays(mock_api, ctx):
 
 
 @pytest.mark.anyio
+async def test_get_company_paydays_sends_processing_period_and_funding_method(
+    mock_api, ctx
+):
+    route = mock_api.get("/companies/com_001/paydays").mock(
+        return_value=httpx.Response(200, json={"paydays": []})
+    )
+    await get_company_paydays(
+        ctx,
+        company_id="com_001",
+        start_date="2026-01-01",
+        processing_period="one_day",
+        funding_payment_method="wire",
+    )
+    params = route.calls[0].request.url.params
+    assert params["processing_period"] == "one_day"
+    assert params["funding_payment_method"] == "wire"
+
+
+@pytest.mark.anyio
 async def test_get_company_benefit_aggregations_sends_start_end(mock_api, ctx):
     """benefit_aggregations reads `start`/`end`; `start_date` silently defaults to YTD."""
     route = mock_api.get("/companies/com_001/benefit_aggregations").mock(

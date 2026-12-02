@@ -11,6 +11,7 @@ from mcp_server_check.tools.compensation import (
     create_benefit,
     create_pay_schedule,
     delete_pay_schedule,
+    get_pay_schedule_paydays,
     list_benefits,
     list_company_benefits,
     list_earning_codes,
@@ -85,6 +86,29 @@ async def test_delete_pay_schedule(mock_api, ctx):
     mock_api.delete("/pay_schedules/psc_001").mock(return_value=httpx.Response(204))
     result = await delete_pay_schedule(ctx, pay_schedule_id="psc_001")
     assert result == {"success": True}
+
+
+@pytest.mark.anyio
+async def test_get_pay_schedule_paydays_sends_start_end_and_funding_method(
+    mock_api, ctx
+):
+    route = mock_api.get("/pay_schedules/psc_001/paydays").mock(
+        return_value=httpx.Response(200, json={"paydays": []})
+    )
+    await get_pay_schedule_paydays(
+        ctx,
+        pay_schedule_id="psc_001",
+        start_date="2026-01-01",
+        end_date="2026-03-31",
+        processing_period="two_day",
+        funding_payment_method="square_banking",
+    )
+    params = route.calls[0].request.url.params
+    assert params["start"] == "2026-01-01"
+    assert params["end"] == "2026-03-31"
+    assert params["processing_period"] == "two_day"
+    assert params["funding_payment_method"] == "square_banking"
+    assert "start_date" not in params
 
 
 @pytest.mark.anyio
