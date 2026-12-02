@@ -15,6 +15,7 @@ from mcp_server_check.helpers import (
     api_path,
     build_body,
     build_params,
+    check_api_delete,
     check_api_get,
     check_api_list,
     check_api_patch,
@@ -487,16 +488,55 @@ async def list_accounting_sync_attempts(
 
 
 async def list_company_groups(
-    ctx: Ctx, limit: int | None = None, cursor: str | None = None
+    ctx: Ctx,
+    users: list[str] | None = None,
+    limit: int | None = None,
+    cursor: str | None = None,
 ) -> dict:
     """List company groups.
 
     Args:
+        users: Only groups that include one of these Console user IDs (e.g.
+            "usr_xxxxx"). Repeat for multiple users (logical OR).
         limit: Maximum number of results to return.
         cursor: Pagination cursor.
     """
     return await check_api_list(
-        ctx, api_path("company_groups"), params=build_params(limit=limit, cursor=cursor)
+        ctx,
+        api_path("company_groups"),
+        params=build_params(users=users, limit=limit, cursor=cursor),
+    )
+
+
+async def get_company_group(ctx: Ctx, company_group_id: str) -> dict:
+    """Get a company group: its label, created_at, and member company and user IDs.
+
+    Args:
+        company_group_id: The company group ID (e.g. "company_group_xxxxx").
+    """
+    return await check_api_get(ctx, api_path("company_groups", company_group_id))
+
+
+async def create_company_group(
+    ctx: Ctx,
+    label: str,
+    companies: list[str] | None = None,
+    users: list[str] | None = None,
+    idempotency_key: str | None = None,
+) -> dict:
+    """Create a company group with a label and optional member companies and users.
+
+    Args:
+        label: The group's display name.
+        companies: Company IDs (e.g. "com_xxxxx") in the group. Defaults to none.
+        users: Console user IDs (e.g. "usr_xxxxx") in the group. Defaults to none.
+        idempotency_key: Sent as the X-Idempotency-Key header to make retries safe.
+    """
+    return await check_api_post(
+        ctx,
+        api_path("company_groups"),
+        data=build_body({}, label=label, companies=companies, users=users),
+        headers={"X-Idempotency-Key": idempotency_key} if idempotency_key else None,
     )
 
 
@@ -514,7 +554,7 @@ async def update_company_group(
     an empty list removes all companies or users in that field.
 
     Args:
-        company_group_id: The company group ID (e.g. "pcg_xxxxx").
+        company_group_id: The company group ID (e.g. "company_group_xxxxx").
         label: The group's display name. Omit to leave unchanged.
         companies: Company IDs (e.g. "com_xxxxx") that replace the group's
             companies. An empty list removes all companies.
@@ -528,6 +568,18 @@ async def update_company_group(
         data=build_body({}, label=label, companies=companies, users=users),
         headers={"X-Idempotency-Key": idempotency_key} if idempotency_key else None,
     )
+
+
+async def delete_company_group(ctx: Ctx, company_group_id: str) -> dict:
+    """Delete a company group.
+
+    The companies and Console users in it are not deleted, but the group's
+    users lose the access to its companies that the group gave them.
+
+    Args:
+        company_group_id: The company group ID (e.g. "company_group_xxxxx").
+    """
+    return await check_api_delete(ctx, api_path("company_groups", company_group_id))
 
 
 # --- Users ---
@@ -726,6 +778,7 @@ def register(mcp: FastMCP, *, read_only: bool = False) -> None:
     add_annotated_tool(mcp, list_accounting_sync_attempts)
     # Company Groups
     add_annotated_tool(mcp, list_company_groups)
+    add_annotated_tool(mcp, get_company_group)
     # Users
     add_annotated_tool(mcp, list_users)
     add_annotated_tool(mcp, get_user)
@@ -746,4 +799,6 @@ def register(mcp: FastMCP, *, read_only: bool = False) -> None:
         add_annotated_tool(mcp, update_accounting_mappings)
         add_annotated_tool(mcp, toggle_accounting_mappings)
         add_annotated_tool(mcp, sync_accounting)
+        add_annotated_tool(mcp, create_company_group)
         add_annotated_tool(mcp, update_company_group)
+        add_annotated_tool(mcp, delete_company_group)
