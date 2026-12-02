@@ -15,6 +15,7 @@ from mcp_server_check.helpers import (
     api_path,
     build_body,
     build_params,
+    check_api_delete,
     check_api_get,
     check_api_list,
     check_api_patch,
@@ -507,6 +508,15 @@ async def list_company_groups(
     )
 
 
+async def get_company_group(ctx: Ctx, company_group_id: str) -> dict:
+    """Get a company group: its label, created_at, and member company and user IDs.
+
+    Args:
+        company_group_id: The company group ID (e.g. "company_group_xxxxx").
+    """
+    return await check_api_get(ctx, api_path("company_groups", company_group_id))
+
+
 async def create_company_group(
     ctx: Ctx,
     label: str,
@@ -558,6 +568,18 @@ async def update_company_group(
         data=build_body({}, label=label, companies=companies, users=users),
         headers={"X-Idempotency-Key": idempotency_key} if idempotency_key else None,
     )
+
+
+async def delete_company_group(ctx: Ctx, company_group_id: str) -> dict:
+    """Delete a company group.
+
+    The companies and Console users in it are not deleted, but the group's
+    users lose the access to its companies that the group gave them.
+
+    Args:
+        company_group_id: The company group ID (e.g. "company_group_xxxxx").
+    """
+    return await check_api_delete(ctx, api_path("company_groups", company_group_id))
 
 
 # --- Users ---
@@ -756,6 +778,7 @@ def register(mcp: FastMCP, *, read_only: bool = False) -> None:
     add_annotated_tool(mcp, list_accounting_sync_attempts)
     # Company Groups
     add_annotated_tool(mcp, list_company_groups)
+    add_annotated_tool(mcp, get_company_group)
     # Users
     add_annotated_tool(mcp, list_users)
     add_annotated_tool(mcp, get_user)
@@ -778,3 +801,4 @@ def register(mcp: FastMCP, *, read_only: bool = False) -> None:
         add_annotated_tool(mcp, sync_accounting)
         add_annotated_tool(mcp, create_company_group)
         add_annotated_tool(mcp, update_company_group)
+        add_annotated_tool(mcp, delete_company_group)
