@@ -9,6 +9,8 @@ import pytest
 
 from mcp_server_check.tools.platform import (
     create_communication,
+    create_company_group,
+    list_company_groups,
     update_company_group,
     get_accounting_mappings,
     get_applied_for_ids_report,
@@ -372,6 +374,48 @@ USER = {
     "created_at": "2025-06-11T14:32:08.512946Z",
     "status": "active",
 }
+
+
+@pytest.mark.anyio
+async def test_list_company_groups_users_filter(mock_api, ctx):
+    route = mock_api.get("/company_groups").mock(
+        return_value=httpx.Response(200, json={"next": None, "previous": None, "results": []})
+    )
+    await list_company_groups(ctx, users=["usr_a", "usr_b"], limit=10)
+    req = route.calls.last.request
+    assert req.url.params.get_list("users") == ["usr_a", "usr_b"]
+    assert req.url.params.get("limit") == "10"
+
+
+@pytest.mark.anyio
+async def test_create_company_group(mock_api, ctx):
+    mock_api.post("/company_groups").mock(
+        return_value=httpx.Response(
+            201,
+            json={
+                "id": "company_group_abc",
+                "label": "Ops",
+                "created_at": "2025-06-11T14:32:08.512946Z",
+                "companies": [],
+                "users": [],
+            },
+        )
+    )
+    result = await create_company_group(
+        ctx,
+        "Ops",
+        companies=["com_1"],
+        users=["usr_1"],
+        idempotency_key="idem-create",
+    )
+    assert result["label"] == "Ops"
+    req = mock_api.post("/company_groups").calls.last.request
+    assert json.loads(req.content) == {
+        "label": "Ops",
+        "companies": ["com_1"],
+        "users": ["usr_1"],
+    }
+    assert req.headers["X-Idempotency-Key"] == "idem-create"
 
 
 @pytest.mark.anyio
