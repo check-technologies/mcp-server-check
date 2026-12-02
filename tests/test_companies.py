@@ -9,6 +9,7 @@ import pytest
 from mcp_server_check.tools.companies import (
     create_company,
     get_company_benefit_aggregations,
+    get_company_funding_wire_details,
     get_company_paydays,
     get_company_wire_drawdown_enrollment,
     get_company_report,
@@ -218,6 +219,23 @@ async def test_get_company_paydays_sends_processing_period_and_funding_method(
     params = route.calls[0].request.url.params
     assert params["processing_period"] == "one_day"
     assert params["funding_payment_method"] == "wire"
+
+
+@pytest.mark.anyio
+async def test_get_company_funding_wire_details(mock_api, ctx):
+    wire_details = {
+        "account_number": "3302826020",
+        "routing_number": "121140399",
+        "bank_name": "Silicon Valley Bank",
+        "account_name": "SVB for benefit of CHECK TECHNOLOGIES",
+        "account_address": "3003 Tasman Drive, Santa Clara, CA 95054",
+    }
+    route = mock_api.get("/companies/com_001/funding_wire_details").mock(
+        return_value=httpx.Response(200, json=wire_details)
+    )
+    result = await get_company_funding_wire_details(ctx, company_id="com_001")
+    assert result == wire_details
+    assert route.called
 
 
 @pytest.mark.anyio
