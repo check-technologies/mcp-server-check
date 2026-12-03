@@ -1054,20 +1054,21 @@ async def get_employee_tax_statement_override(ctx: Ctx, override_id: str) -> dic
 
 async def create_employee_tax_statement_overrides(
     ctx: Ctx,
-    company: str,
     overrides: list[dict],
     idempotency_key: str | None = None,
 ) -> dict:
     """Create or update employee tax statement overrides (upsert by employee and year).
 
-    The request body requires company and a non-empty overrides array (max 500
-    rows). Each row requires employee and year, and may include
-    qualified_overtime_compensation (money string or null), other_lines (list
-    of objects with label and amount money strings), and metadata. Every row
-    applies atomically or none do.
+    The request body is a non-empty overrides array (max 500 rows). Each row
+    requires employee and year, and may include qualified_overtime_compensation
+    (money string or null), other_lines (list of objects with label and amount
+    money strings), and metadata. Each row's company comes from its employee,
+    so one batch may cover employees of several companies the caller can
+    access. Every row applies atomically or none do: an employee that doesn't
+    exist or that the caller can't access fails the batch with "Employee not
+    found." and nothing is written.
 
     Args:
-        company: The Check company ID (e.g. "com_xxxxx").
         overrides: Override rows to upsert, e.g. [{"employee": "emp_xxxxx",
             "year": 2026, "qualified_overtime_compensation": "900.00",
             "other_lines": [{"label": "PUCC", "amount": "4200.00"}]}].
@@ -1076,7 +1077,7 @@ async def create_employee_tax_statement_overrides(
     return await check_api_post(
         ctx,
         api_path("employee_tax_statement_overrides"),
-        data={"company": company, "overrides": overrides},
+        data={"overrides": overrides},
         headers={"X-Idempotency-Key": idempotency_key} if idempotency_key else None,
     )
 
