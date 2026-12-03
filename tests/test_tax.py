@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 
 import httpx
@@ -454,7 +455,6 @@ async def test_create_employee_tax_statement_overrides(mock_api, ctx):
     )
     result = await create_employee_tax_statement_overrides(
         ctx,
-        company="com_001",
         overrides=[
             {
                 "employee": "emp_001",
@@ -468,7 +468,6 @@ async def test_create_employee_tax_statement_overrides(mock_api, ctx):
     req = route.calls.last.request
     assert req.headers["X-Idempotency-Key"] == "idem-1"
     assert json.loads(req.content) == {
-        "company": "com_001",
         "overrides": [
             {
                 "employee": "emp_001",
@@ -477,6 +476,13 @@ async def test_create_employee_tax_statement_overrides(mock_api, ctx):
             }
         ],
     }
+
+
+def test_create_employee_tax_statement_overrides_takes_no_company():
+    """The API rejects `company` as an unknown field and takes each row's
+    company from its employee, so the tool schema must not offer it."""
+    params = inspect.signature(create_employee_tax_statement_overrides).parameters
+    assert "company" not in params
 
 
 @pytest.mark.anyio
