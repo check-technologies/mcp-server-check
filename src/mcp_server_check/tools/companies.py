@@ -549,6 +549,22 @@ async def get_enrollment_profile(ctx: Ctx, company_id: str) -> dict:
     )
 
 
+async def get_company_wire_drawdown_enrollment(ctx: Ctx, company_id: str) -> dict:
+    """Get a company's wire drawdown enrollment for partner API access.
+
+    Returns enrollment status, Check's wire receiving account when available,
+    the company's wire drawdown bank account ID (fetch full bank details from
+    the bank accounts API), and authorization metadata. Status is one of
+    not_started, draft, account_details_available, or authorized.
+
+    Args:
+        company_id: The Check company ID (e.g. "com_xxxxx").
+    """
+    return await check_api_get(
+        ctx, api_path("companies", company_id, "wire_drawdown_enrollment")
+    )
+
+
 async def create_enrollment_profile(
     ctx: Ctx,
     company_id: str,
@@ -904,6 +920,7 @@ def register(mcp: FastMCP, *, read_only: bool = False) -> None:
     add_annotated_tool(mcp, get_federal_ein_verification)
     add_annotated_tool(mcp, list_signatories)
     add_annotated_tool(mcp, get_enrollment_profile)
+    add_annotated_tool(mcp, get_company_wire_drawdown_enrollment)
     if not read_only:
         add_annotated_tool(mcp, create_company)
         add_annotated_tool(mcp, update_company)
