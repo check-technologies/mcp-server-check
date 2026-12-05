@@ -392,6 +392,22 @@ async def get_company_benefit_aggregations(
     )
 
 
+async def get_company_funding_wire_details(ctx: Ctx, company_id: str) -> dict:
+    """Get wire routing details for funding a company through Check.
+
+    Returns Check's debit-blocked receiving account (account number, routing
+    number, bank name, account name, and account address). The first successful
+    call may create the company's persistent receiving route.
+
+    Args:
+        company_id: The Check company ID (for example, "com_xxxxx").
+    """
+    return await check_api_get(
+        ctx,
+        api_path("companies", company_id, "funding_wire_details"),
+    )
+
+
 # --- Reports ---
 
 
@@ -933,6 +949,7 @@ def register(mcp: FastMCP, *, read_only: bool = False) -> None:
     add_annotated_tool(mcp, get_company_paydays)
     add_annotated_tool(mcp, list_company_tax_deposits)
     add_annotated_tool(mcp, get_company_benefit_aggregations)
+    add_annotated_tool(mcp, get_company_funding_wire_details)
     add_annotated_tool(mcp, get_company_report)
     add_annotated_tool(mcp, list_federal_ein_verifications)
     add_annotated_tool(mcp, get_federal_ein_verification)
