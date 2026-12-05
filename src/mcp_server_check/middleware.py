@@ -182,11 +182,10 @@ class ResultBudgetMiddleware(Middleware):
         ):
             return result
         tool = ToolCall.from_request(context.message).name
-        size = (
-            _program_output_length(result)
-            if tool == "run_code"
-            else _text_length(result)
-        )
+        # A run_code result is measured whole, call log and trace included:
+        # code_mode sizes the log to what the program's output leaves of the
+        # budget, so only output that is itself too large ends up here.
+        size = _text_length(result)
         if size <= self.max_chars:
             return result
         trimmed = self._trim_list(result)
@@ -248,22 +247,6 @@ def _program_outcome(result: ToolResult) -> dict[str, Any] | None:
     except json.JSONDecodeError:
         return None
     return outcome if isinstance(outcome, dict) else None
-
-
-def _program_output_length(result: ToolResult) -> int:
-    """The characters of a run_code result that its program produced.
-
-    The budget is on the program's result and logs, which the program can
-    shrink by returning less. The rest of the envelope, mostly the call log
-    and its readable trace, grows with the calls the program made, and a
-    20-employee write program's log alone ran to 15k-19k characters; it is
-    capped on its own in code_mode. Measured as the envelope serializes it.
-    """
-    outcome = _program_outcome(result)
-    if outcome is None:
-        return _text_length(result)
-    output = {key: outcome.get(key) for key in _PROGRAM_OUTPUT_KEYS}
-    return len(json.dumps(output, indent=2, default=str))
 
 
 def largest_parts(

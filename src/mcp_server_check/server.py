@@ -556,7 +556,9 @@ def _setup_dynamic_mode(
             state_scope=_request_state_scope(server, code_state_local_scope),
         )
         trace = render_trace(
-            [CallRecord.from_dict(c) for c in result["calls"]], result["duration_ms"]
+            [CallRecord.from_dict(c) for c in result["calls"]],
+            result["duration_ms"],
+            result.get("calls_omitted"),
         )
         return ToolResult(
             content=[

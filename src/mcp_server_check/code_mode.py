@@ -41,6 +41,7 @@ from mcp_server_check.code_state import (
 from mcp_server_check.errors import CheckToolError
 from mcp_server_check.helpers import code_mode_full_records
 from mcp_server_check.microvm_runner import APIError
+from mcp_server_check.middleware import ResultBudgetMiddleware
 from mcp_server_check.tool_filter import PREVIEW_TOOLSETS, ToolFilter
 from mcp_server_check.tool_index import ToolEntry, ToolIndex
 
@@ -450,6 +451,10 @@ class CodeModeSettings:
     max_programs: int = 4
     # The Lambda MicroVM image programs run in; code mode is off without one.
     microvm_image: str = ""
+    # The result budget ResultBudgetMiddleware holds run_code to
+    # (CHECK_MAX_RESULT_CHARS); the call log gets what the program's own
+    # output leaves of it. 0 means no budget.
+    max_result_chars: int = ResultBudgetMiddleware.DEFAULT_MAX_CHARS
 
     @classmethod
     def from_env(cls) -> CodeModeSettings:
@@ -461,13 +466,34 @@ class CodeModeSettings:
             max_retries=int(env.get("CHECK_CODE_MAX_RETRIES", cls.max_retries)),
             max_programs=int(env.get("CHECK_CODE_MAX_PROGRAMS", cls.max_programs)),
             microvm_image=env.get("CHECK_CODE_MICROVM_IMAGE", ""),
+            max_result_chars=int(
+                env.get(ResultBudgetMiddleware.ENV_VAR, cls.max_result_chars)
+            ),
         )
 
 
-# Past this many calls, the call log returned with a result drops each call's
-# arguments. At about 124 characters a call, a 20-employee write program's log
-# alone ran to 15k-19k characters, most of it arguments the model wrote itself.
-MAX_CALLS_WITH_ARGUMENTS = 40
+# A call's arguments past this many characters of JSON are cut short in the
+# call log. The log echoes arguments the model wrote itself, and one program
+# that passed whole records back in echoed 562k characters for a 256-character
+# result.
+MAX_ARGUMENT_CHARS = 300
+
+# The most characters the call log may add to a run_code response, its JSON
+# and its trace lines together. Over it, the log first drops every call's
+# arguments, then leaves out calls from the middle, keeping the first and the
+# last. Production logs reached 923k characters on a timeout.
+MAX_CALL_LOG_CHARS = 8_000
+
+# Room kept in the result budget for the rest of the envelope: duration_ms,
+# a hint, the trace header, and a failure's kind.
+_ENVELOPE_CHARS = 500
+
+
+def truncate_text(text: str, max_chars: int) -> str:
+    """The text, or its first max_chars characters and how many were cut."""
+    if len(text) <= max_chars:
+        return text
+    return f"{text[:max_chars]}... [truncated {len(text) - max_chars} chars]"
 
 
 @dataclass
@@ -475,8 +501,9 @@ class CallRecord:
     """One tool call a program made, for the trace returned with the result."""
 
     tool: str
-    # None in a record read back from a call log that omitted its arguments.
-    arguments: dict[str, Any] | None
+    # None in a record read back from a call log that omitted its arguments,
+    # and the cut-short JSON text in one whose arguments were truncated.
+    arguments: dict[str, Any] | str | None
     # "pending" until the tool returns, so a timeout trace shows calls that
     # had not finished (and, for writes, may still land).
     status: str = "pending"
@@ -488,6 +515,10 @@ class CallRecord:
         record: dict[str, Any] = {"tool": self.tool}
         if arguments:
             record["arguments"] = self.arguments
+            if isinstance(self.arguments, dict):
+                text = json.dumps(self.arguments, default=str)
+                if len(text) > MAX_ARGUMENT_CHARS:
+                    record["arguments"] = truncate_text(text, MAX_ARGUMENT_CHARS)
         record["status"] = self.status
         record["duration_ms"] = self.duration_ms
         if self.retries:
@@ -507,6 +538,8 @@ class CallRecord:
         """One line for a progress message or trace: the call and its outcome."""
         if self.arguments is None:
             args = "…"
+        elif isinstance(self.arguments, str):
+            args = self.arguments
         else:
             args = ", ".join(f"{k}={v!r}" for k, v in self.arguments.items())
         if len(args) > max_args_chars:
@@ -532,37 +565,94 @@ def _error_summary(error: Any) -> str:
     return text if len(text) <= 160 else text[:159] + "…"
 
 
-def call_log(calls: Sequence[CallRecord]) -> dict[str, Any]:
+def _record_chars(record: dict[str, Any]) -> int:
+    """Characters one call adds to a run_code response: its JSON, indented as
+    the envelope nests it inside the calls list, and its line in the trace."""
+    text = json.dumps(record, indent=2, default=str)
+    nested = len(text) + 4 * (text.count("\n") + 1) + 2
+    return nested + len(CallRecord.from_dict(record).summary()) + 6
+
+
+# Room for calls_note and calls_omitted when the log leaves calls out.
+_OMITTED_NOTE_CHARS = 300
+
+
+def call_log(
+    calls: Sequence[CallRecord], max_chars: int = MAX_CALL_LOG_CHARS
+) -> dict[str, Any]:
     """The calls a program made, as the result or failure payload carries them.
 
-    Over MAX_CALLS_WITH_ARGUMENTS calls, each record keeps its tool, status,
-    duration, retries and error but not its arguments, and calls_note says
-    so, so a long program's log cannot crowd out the result it produced.
+    Each call's arguments are cut to MAX_ARGUMENT_CHARS (see
+    CallRecord.to_dict). A log still over max_chars, counting its trace
+    lines, drops every call's arguments; one over it even then keeps the
+    first and the last calls that fit, and calls_omitted says how many were
+    left out after which call. calls_note says what was dropped, so a long
+    program's log cannot crowd out the result it produced.
     """
-    if len(calls) <= MAX_CALLS_WITH_ARGUMENTS:
-        return {"calls": [c.to_dict() for c in calls]}
+    records = [c.to_dict() for c in calls]
+    if sum(_record_chars(r) for r in records) <= max_chars:
+        return {"calls": records}
+    records = [c.to_dict(arguments=False) for c in calls]
+    sizes = [_record_chars(r) for r in records]
+    if sum(sizes) <= max_chars:
+        return {
+            "calls": records,
+            "calls_note": (
+                "Arguments are omitted from the call log: with them it would "
+                f"run past {max_chars} characters."
+            ),
+        }
+    # Alternate between the first calls and the last, so the log shows how
+    # the program began and where it ended (a failed or pending call).
+    room = max_chars - _OMITTED_NOTE_CHARS
+    head = tail = used = 0
+    while head + tail < len(records):
+        from_head = head <= tail
+        size = sizes[head] if from_head else sizes[len(records) - 1 - tail]
+        if used + size > room:
+            break
+        used += size
+        if from_head:
+            head += 1
+        else:
+            tail += 1
+    omitted = len(records) - head - tail
     return {
-        "calls": [c.to_dict(arguments=False) for c in calls],
+        "calls": records[:head] + records[len(records) - tail :],
+        "calls_omitted": {"after": head, "count": omitted},
         "calls_note": (
-            f"Arguments are omitted from the call log: the program made "
-            f"{len(calls)} calls, more than the {MAX_CALLS_WITH_ARGUMENTS} at "
-            "which each call's arguments are returned."
+            f"The call log is capped at {max_chars} characters: arguments are "
+            f"omitted, and calls {head + 1} to {head + omitted} of "
+            f"{len(records)} are left out."
         ),
     }
 
 
-def render_trace(calls: Sequence[CallRecord], duration_ms: int | None = None) -> str:
+def render_trace(
+    calls: Sequence[CallRecord],
+    duration_ms: int | None = None,
+    omitted: Mapping[str, int] | None = None,
+) -> str:
     """The calls a program made, as text for the client and the user.
 
     Returned beside the JSON result so the record of what ran is not buried
-    inside it, and the model can repeat it to the user.
+    inside it, and the model can repeat it to the user. omitted is a call
+    log's calls_omitted: how many calls were left out after which one.
     """
-    if not calls:
+    after = omitted["after"] if omitted else len(calls)
+    count = omitted["count"] if omitted else 0
+    if not calls and not count:
         return "Tool calls: none"
-    header = f"Tool calls: {len(calls)}"
+    header = f"Tool calls: {len(calls) + count}"
     if duration_ms is not None:
         header += f" in {duration_ms}ms"
-    lines = [f"{i}. {call.summary()}" for i, call in enumerate(calls, 1)]
+    lines = [f"{i}. {call.summary()}" for i, call in enumerate(calls[:after], 1)]
+    if count:
+        lines.append(f"… {count} calls left out of the log")
+    lines += [
+        f"{i}. {call.summary()}"
+        for i, call in enumerate(calls[after:], after + count + 1)
+    ]
     return "\n".join([header, *lines])
 
 
@@ -915,6 +1005,7 @@ def _program_failure(
     logs: str,
     calls: Sequence[CallRecord],
     hint: str | None = None,
+    max_result_chars: int = 0,
 ) -> CheckToolError:
     if any(c.status == "pending" for c in calls):
         detail += (
@@ -927,11 +1018,24 @@ def _program_failure(
         "kind": kind,
         "detail": detail,
         "logs": logs,
-        **call_log(calls),
     }
     if hint:
         payload["hint"] = hint
-    return CheckToolError(payload)
+    room = call_log_room(len(json.dumps(payload, default=str)), max_result_chars)
+    return CheckToolError({**payload, **call_log(calls, room)})
+
+
+def call_log_room(output_chars: int, max_result_chars: int) -> int:
+    """The characters a call log may take beside output_chars of other output.
+
+    The call log counts toward the run_code result budget, so it gets what
+    the rest of the response leaves of it, and never more than
+    MAX_CALL_LOG_CHARS. A max_result_chars of 0 means no budget.
+    """
+    if not max_result_chars:
+        return MAX_CALL_LOG_CHARS
+    left = max_result_chars - output_chars - _ENVELOPE_CHARS
+    return max(0, min(MAX_CALL_LOG_CHARS, left))
 
 
 class ProgramFailed(Exception):
@@ -1192,6 +1296,7 @@ class CodeRunner:
                     e.logs,
                     program.calls,
                     sandbox_hint(e.detail),
+                    self._settings.max_result_chars,
                 ) from e
             finally:
                 # Whatever ended the program, nothing it started may outlive
@@ -1200,10 +1305,14 @@ class CodeRunner:
                 # already answered.
                 program.close()
 
+        output_chars = len(
+            json.dumps({"result": value, "logs": logs}, indent=2, default=str)
+        )
+        room = call_log_room(output_chars, self._settings.max_result_chars)
         outcome: dict[str, Any] = {
             "result": value,
             "logs": logs,
-            **call_log(program.calls),
+            **call_log(program.calls, room),
             "duration_ms": int((time.monotonic() - started) * 1000),
         }
         if value is None and not program.calls:
