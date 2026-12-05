@@ -401,9 +401,10 @@ class TestResultBudgetMiddleware:
         assert len(result.content[0].text) > 200
 
     @pytest.mark.anyio
-    async def test_run_code_call_log_is_not_budgeted(self):
-        """A 10k result with the call log of a 20-employee write program: the
-        whole text is over the default budget, the program's output is not."""
+    async def test_run_code_call_log_is_budgeted(self):
+        """A 10k result with an uncapped log of 150 calls: the whole text is
+        over the default budget, so it is too large. code_mode caps the log
+        so a real run_code response never carries one this long."""
         calls = [
             CallRecord(
                 tool="create_employee" if i % 7 else "list_employees",
@@ -419,12 +420,16 @@ class TestResultBudgetMiddleware:
             for i in range(150)
         ]
         result = run_code_result("x" * 10_000, calls)
-        assert sum(len(b.text) for b in result.content) > 50_000
+        size = sum(len(b.text) for b in result.content)
+        assert size > 50_000
 
-        assert await budget_run_code(result) is result
+        with pytest.raises(CheckToolError) as info:
+            await budget_run_code(result)
+
+        assert info.value.payload["size"] == size
 
     @pytest.mark.anyio
-    async def test_run_code_result_over_budget_is_measured_without_the_log(self):
+    async def test_run_code_result_over_budget_is_measured_whole(self):
         value = "x" * 50_001
         calls = [
             CallRecord(tool="get_company", arguments={"company_id": "com_1"})
@@ -438,8 +443,7 @@ class TestResultBudgetMiddleware:
         error = info.value.payload
         assert error["response_too_large"] is True
         assert error["limit"] == 50_000
-        assert error["size"] == len(json.dumps({"result": value, "logs": ""}, indent=2))
-        assert error["size"] < sum(len(b.text) for b in result.content)
+        assert error["size"] == sum(len(b.text) for b in result.content)
         assert error["detail"].startswith(
             f"The run_code result is {error['size']} characters, over the 50000-"
         )
@@ -500,9 +504,7 @@ class TestTooLargeShape:
         payload = await self.too_large("run_code", json.dumps(envelope))
 
         assert payload["response_too_large"] is True
-        assert payload["size"] == len(
-            json.dumps({"result": value, "logs": ""}, indent=2)
-        )
+        assert payload["size"] == len(json.dumps(envelope))
         assert payload["limit"] == self.BUDGET
         assert payload["shape"]["type"] == "dict"
         assert payload["shape"]["keys"]["employees"] == {
