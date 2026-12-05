@@ -75,6 +75,12 @@ class TestMakeCommandName:
             == "list-tax-deposits"
         )
 
+    def test_get_company_funding_wire_details(self):
+        assert (
+            _make_command_name("get_company_funding_wire_details", "companies")
+            == "get-funding-wire-details"
+        )
+
     def test_list_employee_paystubs(self):
         assert (
             _make_command_name("list_employee_paystubs", "employees") == "list-paystubs"
