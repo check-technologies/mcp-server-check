@@ -316,21 +316,39 @@ async def get_company_paydays(
     company_id: str,
     start_date: str | None = None,
     pay_schedule: str | None = None,
+    processing_period: Literal["four_day", "three_day", "two_day", "one_day"]
+    | None = None,
+    funding_payment_method: Literal["ach", "wire", "wire_drawdown", "square_banking"]
+    | None = None,
 ) -> dict:
     """Get upcoming paydays for a company.
 
     The API returns a fixed 365-day window beginning at ``start_date``, so there
-    is no end-date parameter to pass.
+    is no end-date parameter to pass. Approval deadlines in the response reflect
+    the ``funding_payment_method`` and ``processing_period`` you pass (the API
+    defaults ``funding_payment_method`` to ``ach`` when omitted).
 
     Args:
         company_id: The Check company ID.
         start_date: Start of the window (YYYY-MM-DD). Defaults to today.
         pay_schedule: Filter by pay schedule ID.
+        processing_period: Processing period — "four_day" (stored as
+            "three_day"), "three_day", "two_day", or "one_day". Some funding
+            methods require a specific period; the API returns a validation error
+            when the pair is invalid.
+        funding_payment_method: Quote approval deadlines for this funding
+            method — "ach", "wire", "wire_drawdown" (company must be enrolled),
+            or "square_banking" (Square only). Default on the API: "ach".
     """
     return await check_api_get(
         ctx,
         api_path("companies", company_id, "paydays"),
-        params=build_params(start=start_date, pay_schedule=pay_schedule),
+        params=build_params(
+            start=start_date,
+            pay_schedule=pay_schedule,
+            processing_period=processing_period,
+            funding_payment_method=funding_payment_method,
+        ),
     )
 
 

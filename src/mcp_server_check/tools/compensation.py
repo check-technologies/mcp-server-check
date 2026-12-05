@@ -108,23 +108,38 @@ async def get_pay_schedule_paydays(
     pay_schedule_id: str,
     start_date: str | None = None,
     end_date: str | None = None,
+    processing_period: Literal["four_day", "three_day", "two_day", "one_day"]
+    | None = None,
+    funding_payment_method: Literal["ach", "wire", "wire_drawdown", "square_banking"]
+    | None = None,
 ) -> dict:
     """Get paydays for a pay schedule.
+
+    Approval deadlines in the response reflect the ``funding_payment_method`` and
+    ``processing_period`` you pass (the API defaults ``funding_payment_method`` to
+    ``ach`` when omitted).
 
     Args:
         pay_schedule_id: The Check pay schedule ID.
         start_date: Start of date range (YYYY-MM-DD).
         end_date: End of date range (YYYY-MM-DD).
+        processing_period: Processing period — "four_day" (stored as
+            "three_day"), "three_day", "two_day", or "one_day". Some funding
+            methods require a specific period; the API returns a validation error
+            when the pair is invalid.
+        funding_payment_method: Quote approval deadlines for this funding
+            method — "ach", "wire", "wire_drawdown" (company must be enrolled),
+            or "square_banking" (Square only). Default on the API: "ach".
     """
-    params: dict = {}
-    if start_date:
-        params["start_date"] = start_date
-    if end_date:
-        params["end_date"] = end_date
     return await check_api_get(
         ctx,
         api_path("pay_schedules", pay_schedule_id, "paydays"),
-        params=params or None,
+        params=build_params(
+            start=start_date,
+            end=end_date,
+            processing_period=processing_period,
+            funding_payment_method=funding_payment_method,
+        ),
     )
 
 
