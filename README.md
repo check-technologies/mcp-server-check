@@ -4,7 +4,7 @@
 
 > **Terms of Service** — By using this MCP server to access the Check API, you agree to the [MCP Usage Terms](TERMS_OF_SERVICE.md), which are in addition to your existing agreement with Check.
 
-An [MCP](https://modelcontextprotocol.io/) server that wraps the [Check Payroll API](https://docs.checkhq.com/), providing 308 tools for managing companies, employees, contractors, payrolls, tax configuration, embedded components, and more.
+An [MCP](https://modelcontextprotocol.io/) server that wraps the [Check Payroll API](https://docs.checkhq.com/), providing 309 tools for managing companies, employees, contractors, payrolls, tax configuration, embedded components, and more.
 
 ## Quickstart
 
@@ -241,9 +241,9 @@ Then set the `CHECK_API_KEY` environment variable in your shell before running C
 
 ## Available Tools
 
-308 tools organized across 21 categories. All list tools support `limit` and `cursor` parameters for cursor-based pagination — pass the `cursor` value from a previous response to fetch the next page.
+309 tools organized across 21 categories. All list tools support `limit` and `cursor` parameters for cursor-based pagination — pass the `cursor` value from a previous response to fetch the next page.
 
-### Companies (30 tools)
+### Companies (31 tools)
 
 | Tool | Method | Description |
 |---|---|---|
@@ -261,6 +261,7 @@ Then set the `CHECK_API_KEY` environment variable in your shell before running C
 | `list_signatories` | GET | List signatories for a company |
 | `create_signatory` | POST | Create a signatory |
 | `get_enrollment_profile` | GET | Get enrollment profile |
+| `get_company_wire_drawdown_enrollment` | GET | Get a company's wire drawdown enrollment (partner read) |
 | `create_enrollment_profile` | PUT | Create enrollment profile |
 | `update_enrollment_profile` | PATCH | Update enrollment profile |
 | `start_implementation` | POST | Start implementation for a company |

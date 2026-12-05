@@ -10,6 +10,7 @@ from mcp_server_check.tools.companies import (
     create_company,
     get_company_benefit_aggregations,
     get_company_paydays,
+    get_company_wire_drawdown_enrollment,
     get_company_report,
     list_companies,
     list_signatories,
@@ -159,6 +160,29 @@ async def test_onboard_company_signer_fields(mock_api, ctx):
         "signer_title": "Officer",
         "email": "tony@example.com",
     }
+
+
+@pytest.mark.anyio
+async def test_get_company_wire_drawdown_enrollment(mock_api, ctx):
+    route = mock_api.get("/companies/com_001/wire_drawdown_enrollment").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "status": "authorized",
+                "wire_details": {"account_number": "3081992471"},
+                "bank_account": "bnk_wiredrawdown1",
+                "signer_name": "Ada Lovelace",
+                "signer_title": "CEO",
+                "authorized_at": "2026-11-03T17:00:00Z",
+            },
+        )
+    )
+    result = await get_company_wire_drawdown_enrollment(ctx, company_id="com_001")
+    assert result["status"] == "authorized"
+    assert result["bank_account"] == "bnk_wiredrawdown1"
+    assert route.calls[0].request.url.path.endswith(
+        "/companies/com_001/wire_drawdown_enrollment"
+    )
 
 
 @pytest.mark.anyio
