@@ -209,7 +209,7 @@ class CheckMCP(FastMCP):
         if response_size_limit is not None:
             self.add_middleware(response_size_limit)
         # Added last so the size limit measures the result after any trimming.
-        result_budget = ResultBudgetMiddleware.from_env()
+        result_budget = ResultBudgetMiddleware.from_env(self.skips_result_budget)
         if result_budget is not None:
             self.add_middleware(result_budget)
 
@@ -243,6 +243,19 @@ class CheckMCP(FastMCP):
         except Exception:
             pass
         return self._static_filter
+
+    def skips_result_budget(self) -> bool:
+        """Return whether the current request opted out of the result budget.
+
+        Only the header value 0 opts out; any other value, no header, and a
+        transport without HTTP requests keep the budget.
+        """
+        try:
+            headers = self._mcp_server.request_context.request.headers
+            value = headers.get(ResultBudgetMiddleware.OPT_OUT_HEADER) or ""
+            return value.strip() == "0"
+        except Exception:
+            return False
 
     def is_tool_available(self, name: str) -> bool:
         """Return whether the current request can call the Check tool name."""

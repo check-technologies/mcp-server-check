@@ -39,7 +39,7 @@ CHECK_API_KEY=your-key uv run mcp-server-check
 | `CHECK_PREVIEW_TOOLSETS` | No | — | Comma-separated list of [preview toolsets](#preview-toolsets) to enable |
 | `CHECK_TRANSPORT` | No | `stdio` | Transport protocol: `stdio`, `sse`, or `streamable-http` |
 | `CHECK_MAX_RESPONSE_BYTES` | No | `6000000` | Largest tool result to return; a bigger one becomes a tool error listing ways to narrow it. `0` disables the check |
-| `CHECK_MAX_RESULT_CHARS` | No | `50000` | Most characters of a tool result to hand the model. A longer list result keeps the records that fit, with `results_omitted` and a hint to page; any other longer result becomes a tool error listing ways to narrow it. A run_code result's call log counts toward it and is cut to fit. `0` disables the budget |
+| `CHECK_MAX_RESULT_CHARS` | No | `50000` | Most characters of a tool result to hand the model. A longer list result keeps the records that fit, with `results_omitted` and a hint to page, and its `result_count` is the number of records kept; any other longer result becomes a tool error listing ways to narrow it. A run_code result's call log counts toward it and is cut to fit. `0` disables the budget. A remote client whose results a program reads, not a model, can opt out per request with the `X-MCP-Result-Budget: 0` header |
 
 ### Sandbox vs Production
 
@@ -65,6 +65,7 @@ The server supports fine-grained tool filtering, configurable via environment va
 | Exclude destructive | `CHECK_EXCLUDE_DESTRUCTIVE` | `X-MCP-Exclude-Destructive` |
 | Preview toolsets | `CHECK_PREVIEW_TOOLSETS` | `X-MCP-Preview-Toolsets` (or the `preview_toolsets` query parameter) |
 | Code mode | `CHECK_CODE_MODE` | `X-MCP-Code-Mode` (or the `code_mode` query parameter) |
+| Result budget | `CHECK_MAX_RESULT_CHARS` | `X-MCP-Result-Budget: 0` (opts the request out) |
 
 **Filtering precedence:** `exclude_tools` > category exclusions (money movement, destructive) > `preview_toolsets` > `read_only` > `tools` > `toolsets`. Exclude always wins; category exclusions apply even to tools named in the `tools` allowlist; a preview toolset stays hidden until it is opted into, even if `tools` or `toolsets` names it; if `tools` is set it acts as an allowlist independent of toolsets.
 
@@ -147,7 +148,7 @@ X-MCP-Exclude-Money-Movement: true
 X-MCP-Exclude-Destructive: true
 ```
 
-Header and query-parameter settings are merged with the environment settings, taking the most restrictive value for each. They can narrow what the environment configuration exposes but never widen it: a tool is listed and callable only when both the environment settings and the request allow it. If the server sets `CHECK_TOOLSETS=companies`, an `X-MCP-Tools` header cannot reach a tool outside `companies`; if it sets `CHECK_READ_ONLY=1` or a category exclusion, no header can turn it off. The precedence above applies within each side, so the server's `tools` and the client's `tools` each override only their own side's `toolsets`. Preview toolsets and [code mode](#code-mode-experimental) are the exceptions: either side can opt in.
+Header and query-parameter settings are merged with the environment settings, taking the most restrictive value for each. They can narrow what the environment configuration exposes but never widen it: a tool is listed and callable only when both the environment settings and the request allow it. If the server sets `CHECK_TOOLSETS=companies`, an `X-MCP-Tools` header cannot reach a tool outside `companies`; if it sets `CHECK_READ_ONLY=1` or a category exclusion, no header can turn it off. The precedence above applies within each side, so the server's `tools` and the client's `tools` each override only their own side's `toolsets`. Preview toolsets and [code mode](#code-mode-experimental) are the exceptions: either side can opt in. The result budget is another: `X-MCP-Result-Budget: 0` opts a request out of `CHECK_MAX_RESULT_CHARS`, so list results arrive whole with their `next_cursor`. The budget protects the caller's own context window, so a caller that is a program can turn it off; `CHECK_MAX_RESPONSE_BYTES` still applies. Any other value keeps the budget.
 
 ### Dynamic Tool Mode (Default)
 
