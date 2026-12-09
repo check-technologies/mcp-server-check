@@ -86,6 +86,7 @@ async def create_report_run(
     ctx: Ctx,
     report: Literal["payroll_journal", "payroll_summary"],
     parameters: dict,
+    *,
     company: str | None = None,
     format: Literal["csv", "pdf"] | None = None,
     metadata: dict | None = None,
