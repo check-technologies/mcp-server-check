@@ -72,8 +72,10 @@ async def download_report_run(ctx: Ctx, report_run_id: str) -> dict:
     """Get a download link for a completed report run.
 
     The returned `download_url` is presigned and expires after about 60
-    seconds, so fetch it immediately rather than storing it. It points at a ZIP
-    archive of CSV files, described by `extension` and `content_type`.
+    seconds, so fetch it immediately rather than storing it. CSV runs point at a
+    ZIP archive of CSV files (`extension` is "zip"). PDF payroll journal runs
+    point at a single PDF (`extension` is "pdf"). `content_type` describes the
+    file at the URL.
 
     Args:
         report_run_id: The Check report run ID (e.g. "run_xxxxx").
@@ -86,6 +88,7 @@ async def create_report_run(
     report: Literal["payroll_journal", "payroll_summary"],
     parameters: dict,
     company: str | None = None,
+    format: Literal["csv", "pdf"] | None = None,
     metadata: dict | None = None,
     idempotency_key: str | None = None,
 ) -> dict:
@@ -108,8 +111,16 @@ async def create_report_run(
             needs no payday range, and a payday range sent with it adds that
             range's payrolls to the report. The correction must have a
             succeeded preview, or the run ends "failed" with no reason given.
+            When format is "pdf", only "payday_from", "payday_to", "payroll", and
+            "contractors" are allowed and top-level `company` is required;
+            "pdf" is only available for "payroll_journal".
         company: Company ID to scope the report to. Omit to cover every company
-            the API key can reach. Required with parameters "correction".
+            the API key can reach. Required with parameters "correction" and
+            required when format is "pdf".
+        format: File format for the generated report: "csv" (default) or "pdf".
+            "pdf" applies only to "payroll_journal" with `company` set. Scoped OAuth
+            tokens also need payroll:read or payroll:write and bank_account:read or
+            bank_account:write to create or download PDF runs.
         metadata: Arbitrary key-value object stored on the report run.
         idempotency_key: Sent as the X-Idempotency-Key header to make retries safe.
     """
@@ -127,6 +138,7 @@ async def create_report_run(
         data=build_body(
             {"report": report, "parameters": parameters},
             company=company,
+            format=format,
             metadata=metadata,
         ),
         headers={"X-Idempotency-Key": idempotency_key} if idempotency_key else None,

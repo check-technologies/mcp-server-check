@@ -69,6 +69,34 @@ async def test_create_report_run_rejects_unknown_report(mock_api, ctx):
 
 
 @pytest.mark.anyio
+async def test_create_report_run_sends_format(mock_api, ctx):
+    route = mock_api.post("/report_runs").mock(
+        return_value=httpx.Response(
+            201,
+            json={
+                "id": "run_001",
+                "report": "payroll_journal",
+                "format": "pdf",
+                "status": "generating",
+            },
+        )
+    )
+    await create_report_run(
+        ctx,
+        report="payroll_journal",
+        parameters={"payday_from": "2026-01-01", "payday_to": "2026-03-31"},
+        company="com_001",
+        format="pdf",
+    )
+    assert json.loads(route.calls.last.request.content) == {
+        "report": "payroll_journal",
+        "parameters": {"payday_from": "2026-01-01", "payday_to": "2026-03-31"},
+        "company": "com_001",
+        "format": "pdf",
+    }
+
+
+@pytest.mark.anyio
 async def test_create_report_run_sends_idempotency_key(mock_api, ctx):
     route = mock_api.post("/report_runs").mock(
         return_value=httpx.Response(201, json={"id": "run_001"})
