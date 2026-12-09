@@ -72,8 +72,9 @@ async def download_report_run(ctx: Ctx, report_run_id: str) -> dict:
     """Get a download link for a completed report run.
 
     The returned `download_url` is presigned and expires after about 60
-    seconds, so fetch it immediately rather than storing it. It points at a ZIP
-    archive of CSV files, described by `extension` and `content_type`.
+    seconds, so fetch it immediately rather than storing it. A "csv" run's link
+    points at a ZIP archive of CSV files, and a "pdf" run's at the PDF itself;
+    `extension` and `content_type` describe the file.
 
     Args:
         report_run_id: The Check report run ID (e.g. "run_xxxxx").
@@ -85,7 +86,9 @@ async def create_report_run(
     ctx: Ctx,
     report: Literal["payroll_journal", "payroll_summary"],
     parameters: dict,
+    *,
     company: str | None = None,
+    format: Literal["csv", "pdf"] | None = None,
     metadata: dict | None = None,
     idempotency_key: str | None = None,
 ) -> dict:
@@ -109,7 +112,12 @@ async def create_report_run(
             range's payrolls to the report. The correction must have a
             succeeded preview, or the run ends "failed" with no reason given.
         company: Company ID to scope the report to. Omit to cover every company
-            the API key can reach. Required with parameters "correction".
+            the API key can reach. Required with parameters "correction" and
+            with format "pdf".
+        format: The file to produce: "csv" (the default) or "pdf". Both
+            "payroll_journal" and "payroll_summary" accept "pdf", which needs
+            `company` and accepts only the "payday_from", "payday_to",
+            "payroll", and "contractors" parameters.
         metadata: Arbitrary key-value object stored on the report run.
         idempotency_key: Sent as the X-Idempotency-Key header to make retries safe.
     """
@@ -127,6 +135,7 @@ async def create_report_run(
         data=build_body(
             {"report": report, "parameters": parameters},
             company=company,
+            format=format,
             metadata=metadata,
         ),
         headers={"X-Idempotency-Key": idempotency_key} if idempotency_key else None,

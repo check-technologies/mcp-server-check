@@ -496,14 +496,14 @@ Pay schedules, benefits, post-tax deductions, company benefits, earning rates, e
 
 ### Report Runs (4 tools)
 
-Asynchronous reporting. `create_report_run` returns a `run_` ID, `get_report_run` polls it until the status is `completed` or `failed`, and `download_report_run` returns a link to a ZIP of CSVs. Unlike `get_company_report`, a run is not scoped to one company unless you pass `company`.
+Asynchronous reporting. `create_report_run` returns a `run_` ID, `get_report_run` polls it until the status is `completed` or `failed`, and `download_report_run` returns a link to the file: a ZIP of CSVs, or a PDF when the run was created with `format="pdf"`. Unlike `get_company_report`, a run is not scoped to one company unless you pass `company`, which a PDF run requires.
 
 | Tool | Method | Description |
 |---|---|---|
 | `list_report_runs` | GET | List report runs; filter by company, `report_type`, and status |
 | `get_report_run` | GET | Get a report run and its current status |
 | `download_report_run` | GET | Get a presigned download link, valid for about 60 seconds |
-| `create_report_run` | POST | Start a `payroll_journal` or `payroll_summary` run over a payday range |
+| `create_report_run` | POST | Start a `payroll_journal` or `payroll_summary` run over a payday range, as CSV (default) or, with `format="pdf"`, as a PDF for one company |
 
 ### Forms (4 tools)
 

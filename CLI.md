@@ -316,11 +316,15 @@ check companies get-report com_xxxxx --report-type tax_liabilities \
 check companies get-report com_xxxxx --report-type w2_preview --year 2025
 ```
 
-Asynchronous, across companies, delivered as a ZIP of CSVs:
+Asynchronous, across companies, delivered as a ZIP of CSVs, or as a PDF for one company:
 
 ```bash
 # Start the run
 check report-runs create --report payroll_journal \
+  --parameters '{"payday_from":"2026-01-01","payday_to":"2026-03-31"}'
+
+# Or start a PDF run (payroll_journal or payroll_summary; needs --company)
+check report-runs create --report payroll_journal --format pdf --company com_xxxxx \
   --parameters '{"payday_from":"2026-01-01","payday_to":"2026-03-31"}'
 
 # Poll until status is "completed" or "failed"
@@ -329,6 +333,8 @@ check report-runs get run_xxxxx
 # Fetch the download link (presigned, expires in about 60 seconds)
 check report-runs download run_xxxxx
 ```
+
+The `--format` after `create` picks the report file. The global `--format` before the resource name picks the CLI's output, so `check --format table report-runs create --format pdf ...` prints a table and starts a PDF run.
 
 ### Webhooks
 
