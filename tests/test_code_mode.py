@@ -14,7 +14,8 @@ import pytest
 from fastmcp import Client, Context
 from mcp.server.lowlevel.server import Server
 from mcp_server_check.code_mode import (
-    MAX_CALLS_WITH_ARGUMENTS,
+    MAX_ARGUMENT_CHARS,
+    MAX_CALL_LOG_CHARS,
     CallRecord,
     CodeModeSettings,
     call_log,
@@ -938,7 +939,70 @@ def test_call_summary_and_trace():
     assert CallRecord.from_dict(failed.to_dict()) == failed
 
 
-def test_call_log_drops_arguments_past_the_threshold():
+def _log_size(log: dict) -> int:
+    """The characters a call log adds to a response: its JSON and its trace."""
+    calls = [CallRecord.from_dict(c) for c in log["calls"]]
+    return len(json.dumps(log, indent=2)) + len(
+        render_trace(calls, omitted=log.get("calls_omitted"))
+    )
+
+
+def test_call_log_truncates_a_huge_argument():
+    """A program that passed whole records back in echoed 562k characters of
+    arguments for a 256-character result; each call's arguments are cut."""
+    huge = CallRecord(
+        tool="update_employee",
+        arguments={"employee_id": "emp_1", "records": ["x" * 100] * 5000},
+        status="ok",
+        duration_ms=5,
+    )
+    small = CallRecord(tool="get_company", arguments={"company_id": "com_1"})
+
+    log = call_log([huge, small])
+
+    assert set(log) == {"calls"}
+    text = json.dumps(huge.arguments)
+    arguments = log["calls"][0]["arguments"]
+    assert arguments == (
+        f"{text[:MAX_ARGUMENT_CHARS]}... [truncated "
+        f"{len(text) - MAX_ARGUMENT_CHARS} chars]"
+    )
+    assert log["calls"][1]["arguments"] == {"company_id": "com_1"}
+    assert _log_size(log) <= MAX_CALL_LOG_CHARS
+    # The trace reads the truncated text as the arguments.
+    summary = CallRecord.from_dict(log["calls"][0]).summary()
+    assert summary.startswith('update_employee({"employee_id": "emp_1"')
+    assert summary.endswith("…) ok 5ms")
+
+
+def test_call_log_drops_arguments_before_calls():
+    calls = [
+        CallRecord(
+            tool="create_employee",
+            arguments={"company": "com_1", "first_name": "Jane", "notes": "n" * 250},
+            status="ok",
+            duration_ms=5,
+        )
+        for _ in range(30)
+    ]
+
+    log = call_log(calls)
+
+    assert len(log["calls"]) == 30
+    assert "calls_omitted" not in log
+    assert log["calls"][0] == {
+        "tool": "create_employee",
+        "status": "ok",
+        "duration_ms": 5,
+    }
+    assert "Arguments are omitted" in log["calls_note"]
+    assert _log_size(log) <= MAX_CALL_LOG_CHARS
+    record = CallRecord.from_dict(log["calls"][0])
+    assert record.arguments is None
+    assert record.summary() == "create_employee(…) ok 5ms"
+
+
+def test_call_log_keeps_the_first_and_last_calls_and_counts_the_rest():
     calls = [
         CallRecord(
             tool="get_company",
@@ -946,7 +1010,7 @@ def test_call_log_drops_arguments_past_the_threshold():
             status="ok",
             duration_ms=5,
         )
-        for i in range(MAX_CALLS_WITH_ARGUMENTS)
+        for i in range(199)
     ]
     failed = CallRecord(
         tool="get_employee",
@@ -957,26 +1021,44 @@ def test_call_log_drops_arguments_past_the_threshold():
         error={"error": True, "status_code": 404, "detail": "Not found."},
     )
 
-    at_threshold = call_log(calls)
-    assert set(at_threshold) == {"calls"}
-    assert at_threshold["calls"][0]["arguments"] == {"company_id": "com_0"}
+    log = call_log([*calls, failed])
 
-    over = call_log([*calls, failed])
-    assert all("arguments" not in c for c in over["calls"])
-    assert over["calls"][0] == {"tool": "get_company", "status": "ok", "duration_ms": 5}
-    assert over["calls"][-1] == {
+    omitted = log["calls_omitted"]
+    kept = len(log["calls"])
+    assert 0 < kept < 200
+    assert omitted["count"] == 200 - kept
+    assert omitted["after"] in (kept // 2, (kept + 1) // 2)
+    assert log["calls"][0] == {"tool": "get_company", "status": "ok", "duration_ms": 5}
+    assert log["calls"][-1] == {
         "tool": "get_employee",
         "status": "error",
         "duration_ms": 95,
         "retries": 1,
         "error": {"error": True, "status_code": 404, "detail": "Not found."},
     }
-    assert f"{MAX_CALLS_WITH_ARGUMENTS + 1} calls" in over["calls_note"]
-    assert f"more than the {MAX_CALLS_WITH_ARGUMENTS}" in over["calls_note"]
-    # The trace rendered from the log shows that the arguments were left out.
-    record = CallRecord.from_dict(over["calls"][0])
-    assert record.arguments is None
-    assert record.summary() == "get_company(…) ok 5ms"
+    first_left_out = omitted["after"] + 1
+    assert log["calls_note"] == (
+        f"The call log is capped at {MAX_CALL_LOG_CHARS} characters: arguments "
+        f"are omitted, and calls {first_left_out} to "
+        f"{omitted['after'] + omitted['count']} of 200 are left out."
+    )
+    assert _log_size(log) <= MAX_CALL_LOG_CHARS
+
+    trace = render_trace(
+        [CallRecord.from_dict(c) for c in log["calls"]], 40, log["calls_omitted"]
+    ).splitlines()
+    assert trace[0] == "Tool calls: 200 in 40ms"
+    assert (
+        trace[omitted["after"] + 1] == f"… {omitted['count']} calls left out of the log"
+    )
+    assert trace[-1].startswith("200. get_employee(…) error")
+
+    # A smaller room keeps fewer calls; none at all still counts them.
+    assert call_log(calls, 0)["calls_omitted"] == {"after": 0, "count": 199}
+    assert render_trace([], omitted={"after": 0, "count": 3}).splitlines() == [
+        "Tool calls: 3",
+        "… 3 calls left out of the log",
+    ]
 
 
 @pytest.mark.anyio
@@ -1438,12 +1520,16 @@ async def test_run_code_too_large_names_the_largest_parts(mock_api, monkeypatch)
 @pytest.mark.anyio
 async def test_run_code_result_alone_over_the_budget_is_too_large(code_server):
     """The default budget still rejects a program whose own result is too big,
-    and the size it reports is the program's output, not the envelope."""
-    is_error, payload = await _run(code_server, '"x" * 60000')
-    assert is_error
+    and the size it reports is the whole response."""
+    async with Client(code_server) as client:
+        result = await client.call_tool(
+            "run_code", {"code": '"x" * 60000'}, raise_on_error=False
+        )
+    assert result.is_error
+    payload = json.loads(result.content[0].text)
     assert payload["response_too_large"] is True
     assert payload["limit"] == 50_000
-    assert payload["size"] == len(
+    assert payload["size"] > len(
         json.dumps({"result": "x" * 60000, "logs": ""}, indent=2)
     )
     assert payload["detail"].startswith(
@@ -1451,13 +1537,22 @@ async def test_run_code_result_alone_over_the_budget_is_too_large(code_server):
     )
 
 
+def _budget_server(monkeypatch, budget: int, timeout: str = "20") -> CheckMCP:
+    monkeypatch.setenv("CHECK_API_KEY", "test-key")
+    monkeypatch.delenv("CHECK_API_BASE_URL", raising=False)
+    monkeypatch.setenv("CHECK_CODE_MODE", "1")
+    monkeypatch.setenv("CHECK_CODE_TIMEOUT_SECS", timeout)
+    monkeypatch.setenv("CHECK_MAX_RESULT_CHARS", str(budget))
+    server = CheckMCP("Test Code", lifespan=lifespan)
+    setup_tools(server)
+    return server
+
+
 @pytest.mark.anyio
-async def test_run_code_call_log_does_not_count_against_the_budget(
-    mock_api, code_server, monkeypatch
-):
-    """A program with a small result and a long call log passes through: the
-    budget is on what the program returned, which is all it can shrink."""
-    monkeypatch.setenv("CHECK_MAX_RESULT_CHARS", "3000")
+async def test_run_code_call_log_shrinks_to_fit_the_budget(mock_api, monkeypatch):
+    """The call log counts toward the result budget: a small result with a
+    long log passes, with the log cut to what the result leaves of the budget."""
+    server = _budget_server(monkeypatch, 3000)
     mock_api.get("/companies/com_1").mock(
         return_value=httpx.Response(200, json={"id": "com_1"})
     )
@@ -1468,30 +1563,33 @@ for _ in range(6):
     await asyncio.gather(*[check.get_company(company_id="com_1") for _ in range(10)])
 "x" * 1000
 """
-    async with Client(code_server) as client:
+    async with Client(server) as client:
         result = await client.call_tool(
             "run_code", {"code": code}, raise_on_error=False
         )
 
     assert result.is_error is False, result.content[0].text
-    assert sum(len(block.text) for block in result.content) > 3000
+    assert sum(len(block.text) for block in result.content) <= 3000
     payload = json.loads(result.content[0].text)
     assert payload["result"] == "x" * 1000
-    assert len(payload["calls"]) == 60
+    assert len(payload["calls"]) < 60
+    assert len(payload["calls"]) + payload["calls_omitted"]["count"] == 60
+    trace = result.content[1].text.splitlines()
+    assert trace[0].startswith("Tool calls: 60 in ")
+    assert trace[1].startswith("1. get_company(…) ok ")
+    assert any(line.endswith("calls left out of the log") for line in trace)
 
 
 @pytest.mark.anyio
-async def test_run_code_over_the_call_threshold_returns_argument_less_calls(
-    mock_api, code_server
-):
-    mock_api.get("/companies/com_1").mock(
-        return_value=httpx.Response(200, json={"id": "com_1"})
-    )
-    count = MAX_CALLS_WITH_ARGUMENTS + 1
-    code = f"""
+async def test_run_code_huge_arguments_stay_under_the_budget(mock_api, code_server):
+    """Arguments the program passed in are cut in the log, so they cannot
+    turn a short result into a long response."""
+    mock_api.get("/companies").mock(return_value=httpx.Response(200, json=COMPANIES))
+    code = """
 import asyncio
 import check
-await asyncio.gather(*[check.get_company(company_id="com_1") for _ in range({count})])
+blob = "y" * 20_000
+await asyncio.gather(*[check.list_companies(ids=[blob]) for _ in range(3)])
 "done"
 """
     async with Client(code_server) as client:
@@ -1499,20 +1597,40 @@ await asyncio.gather(*[check.get_company(company_id="com_1") for _ in range({cou
             "run_code", {"code": code}, raise_on_error=False
         )
 
-    assert result.is_error is False, result.content[0].text
     payload = json.loads(result.content[0].text)
-    assert payload["result"] == "done"
-    assert len(payload["calls"]) == count
-    assert all(set(c) == {"tool", "status", "duration_ms"} for c in payload["calls"])
-    assert all(c["status"] == "ok" for c in payload["calls"])
-    assert payload["calls_note"] == (
-        f"Arguments are omitted from the call log: the program made {count} "
-        f"calls, more than the {MAX_CALLS_WITH_ARGUMENTS} at which each call's "
-        "arguments are returned."
-    )
-    trace = result.content[1].text.splitlines()
-    assert trace[0].startswith(f"Tool calls: {count} in ")
-    assert trace[1].startswith("1. get_company(…) ok ")
+    assert sum(len(block.text) for block in result.content) < 50_000
+    assert len(payload["calls"]) == 3
+    arguments = payload["calls"][0]["arguments"]
+    assert isinstance(arguments, str)
+    assert "... [truncated " in arguments
+
+
+@pytest.mark.anyio
+async def test_run_code_timeout_log_stays_under_the_budget(mock_api, monkeypatch):
+    """A timeout's failure payload carries the call log too; huge arguments
+    and many calls still leave it under the budget."""
+    server = _budget_server(monkeypatch, 50_000, timeout="2")
+    mock_api.get("/companies").mock(return_value=httpx.Response(200, json=COMPANIES))
+    code = """
+import asyncio
+import check
+blob = "z" * 20_000
+for _ in range(15):
+    await asyncio.gather(*[check.list_companies(ids=[blob]) for _ in range(10)])
+await asyncio.sleep(30)
+"""
+    async with Client(server) as client:
+        result = await client.call_tool(
+            "run_code", {"code": code}, raise_on_error=False
+        )
+
+    assert result.is_error
+    text = "".join(block.text for block in result.content)
+    assert len(text) < 50_000
+    payload = json.loads(result.content[0].text)
+    assert payload["kind"] == "timeout"
+    assert len(payload["calls"]) + payload["calls_omitted"]["count"] == 150
+    assert "left out" in payload["calls_note"]
 
 
 def test_unawaited_coroutines():
