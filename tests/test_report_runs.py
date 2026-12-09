@@ -53,6 +53,26 @@ async def test_create_report_run(mock_api, ctx):
 
 
 @pytest.mark.anyio
+async def test_create_report_run_sends_format(mock_api, ctx):
+    route = mock_api.post("/report_runs").mock(
+        return_value=httpx.Response(201, json={"id": "run_001", "format": "pdf"})
+    )
+    await create_report_run(
+        ctx,
+        report="payroll_summary",
+        parameters={"payday_from": "2026-01-01", "payday_to": "2026-03-31"},
+        company="com_001",
+        format="pdf",
+    )
+    assert json.loads(route.calls.last.request.content) == {
+        "report": "payroll_summary",
+        "parameters": {"payday_from": "2026-01-01", "payday_to": "2026-03-31"},
+        "company": "com_001",
+        "format": "pdf",
+    }
+
+
+@pytest.mark.anyio
 async def test_create_report_run_rejects_unknown_report(mock_api, ctx):
     route = mock_api.post("/report_runs").mock(
         return_value=httpx.Response(201, json={"id": "run_001"})
@@ -112,6 +132,7 @@ async def test_list_report_runs_summarizes_results(mock_api, ctx):
                     {
                         "id": "run_001",
                         "report": "payroll_journal",
+                        "format": "pdf",
                         "status": "completed",
                         "company": "com_001",
                         "created_at": "2026-04-01T00:00:00Z",
@@ -129,6 +150,7 @@ async def test_list_report_runs_summarizes_results(mock_api, ctx):
     assert result["results"][0] == {
         "id": "run_001",
         "report": "payroll_journal",
+        "format": "pdf",
         "status": "completed",
         "company": "com_001",
         "created_at": "2026-04-01T00:00:00Z",

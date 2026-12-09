@@ -190,6 +190,32 @@ def test_format_table(respx_mock):
 
 
 @respx.mock(base_url=BASE_URL, assert_all_called=False)
+def test_report_run_format_is_separate_from_output_format(respx_mock):
+    route = respx_mock.post("/report_runs").mock(
+        return_value=httpx.Response(
+            201, json={"id": "run_001", "format": "pdf", "status": "generating"}
+        )
+    )
+    result = _invoke(
+        "--format",
+        "table",
+        "report-runs",
+        "create",
+        "--report",
+        "payroll_journal",
+        "--company",
+        "com_001",
+        "--parameters",
+        '{"payday_from": "2026-01-01", "payday_to": "2026-03-31"}',
+        "--format",
+        "pdf",
+    )
+    assert result.exit_code == 0
+    assert json.loads(route.calls.last.request.content)["format"] == "pdf"
+    assert result.output.splitlines()[0].split() == ["id", "run_001"]
+
+
+@respx.mock(base_url=BASE_URL, assert_all_called=False)
 def test_format_json_compact(respx_mock):
     respx_mock.get("/companies/com_001").mock(
         return_value=httpx.Response(200, json={"id": "com_001"})
