@@ -143,6 +143,7 @@ async def create_company(
     ]
     | None = None,
     start_date: str | None = None,
+    credit_limit: str | None = None,
     metadata: dict | None = None,
     idempotency_key: str | None = None,
 ) -> dict:
@@ -163,6 +164,11 @@ async def create_company(
         pay_frequency: Default pay frequency — "weekly", "biweekly", "semimonthly",
             "monthly", "quarterly", or "annually".
         start_date: Date matching first payday using Check (YYYY-MM-DD).
+        credit_limit: Weekly company credit limit as a fixed-point decimal string
+            (e.g. "125000.00"). Must be between "0.01" and "1500000.00" inclusive.
+            Cannot be cleared with null once set. Setting the limit is allowed only
+            for partners Check has enabled for credit-limit writes; others receive
+            a validation error on this field.
         metadata: Arbitrary key-value object stored on the company.
         idempotency_key: Sent as the X-Idempotency-Key header to make retries safe.
     """
@@ -181,6 +187,7 @@ async def create_company(
             address=address,
             pay_frequency=pay_frequency,
             start_date=start_date,
+            credit_limit=credit_limit,
             metadata=metadata,
         ),
         headers={"X-Idempotency-Key": idempotency_key} if idempotency_key else None,
@@ -215,6 +222,7 @@ async def update_company(
     processing_period: Literal["four_day", "three_day", "two_day", "one_day"]
     | None = None,
     start_date: str | None = None,
+    credit_limit: str | None = None,
     metadata: dict | None = None,
     default_bank_account: str | None = None,
 ) -> dict:
@@ -238,6 +246,11 @@ async def update_company(
         processing_period: Processing period — "four_day", "three_day", "two_day",
             or "one_day".
         start_date: Date the company will start using Check (YYYY-MM-DD).
+        credit_limit: Weekly company credit limit as a fixed-point decimal string
+            (e.g. "125000.00"). Must be between "0.01" and "1500000.00" inclusive.
+            Cannot be cleared with null once set. Setting the limit is allowed only
+            for partners Check has enabled for credit-limit writes; others receive
+            a validation error on this field.
         metadata: Arbitrary key-value object stored on the company.
         default_bank_account: ID of the company's default bank account.
     """
@@ -259,6 +272,7 @@ async def update_company(
             pay_frequency=pay_frequency,
             processing_period=processing_period,
             start_date=start_date,
+            credit_limit=credit_limit,
             metadata=metadata,
             default_bank_account=default_bank_account,
         ),
