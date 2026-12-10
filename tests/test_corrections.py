@@ -218,6 +218,7 @@ async def test_add_external_payroll(mock_api, ctx):
         period_start="2026-01-01",
         period_end="2026-01-15",
         payday="2026-01-17",
+        type="third_party_sick_pay",
         items=items,
         idempotency_key="idem-2",
     )
@@ -229,6 +230,7 @@ async def test_add_external_payroll(mock_api, ctx):
         "period_start": "2026-01-01",
         "period_end": "2026-01-15",
         "payday": "2026-01-17",
+        "type": "third_party_sick_pay",
         "items": items,
     }
     assert request.headers["X-Idempotency-Key"] == "idem-2"
