@@ -285,6 +285,7 @@ async def add_external_payroll(
         "weekly", "biweekly", "semimonthly", "monthly", "quarterly", "annually"
     ]
     | None = None,
+    type: Literal["regular", "third_party_sick_pay"] | None = None,
     items: list[dict] | None = None,
     contractor_payments: list[dict] | None = None,
     idempotency_key: str | None = None,
@@ -308,6 +309,9 @@ async def add_external_payroll(
         payday: Payday date (YYYY-MM-DD). Must be before today, strictly before
             the company's start_date, and in the correction's tax year.
         pay_frequency: Frequency at which the external payroll was paid.
+        type: The payroll's type. Defaults to ``regular``. Use
+            ``third_party_sick_pay`` for sick pay paid by an insurance carrier,
+            not the employer or its agent.
         items: List of external payroll item dicts. Each may include "employee",
             "earnings" (list), "reimbursements" (list), "taxes" (list of dicts
             with "tax" and "amount"; optionally "taxable_wages" and
@@ -333,6 +337,7 @@ async def add_external_payroll(
                 "payday": payday,
             },
             pay_frequency=pay_frequency,
+            type=type,
             items=items,
             contractor_payments=contractor_payments,
         ),
