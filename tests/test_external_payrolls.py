@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import httpx
 import pytest
 
@@ -51,7 +53,7 @@ async def test_list_external_payrolls_with_filters(mock_api, ctx):
 
 @pytest.mark.anyio
 async def test_create_external_payroll(mock_api, ctx):
-    mock_api.post("/external_payrolls").mock(
+    route = mock_api.post("/external_payrolls").mock(
         return_value=httpx.Response(201, json={"id": "ep_new"})
     )
     result = await create_external_payroll(
@@ -62,6 +64,32 @@ async def test_create_external_payroll(mock_api, ctx):
         payday="2026-01-17",
     )
     assert result["id"] == "ep_new"
+    assert json.loads(route.calls.last.request.content) == {
+        "company": "com_001",
+        "period_start": "2026-01-01",
+        "period_end": "2026-01-15",
+        "payday": "2026-01-17",
+    }
+
+
+@pytest.mark.anyio
+async def test_create_external_payroll_with_type(mock_api, ctx):
+    route = mock_api.post("/external_payrolls").mock(
+        return_value=httpx.Response(
+            201, json={"id": "ep_new", "type": "third_party_sick_pay"}
+        )
+    )
+    result = await create_external_payroll(
+        ctx,
+        company="com_001",
+        period_start="2026-01-01",
+        period_end="2026-01-15",
+        payday="2026-01-10",
+        type="third_party_sick_pay",
+    )
+    assert result["type"] == "third_party_sick_pay"
+    body = json.loads(route.calls.last.request.content)
+    assert body["type"] == "third_party_sick_pay"
 
 
 @pytest.mark.anyio

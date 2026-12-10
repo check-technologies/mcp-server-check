@@ -87,6 +87,7 @@ async def create_external_payroll(
         "weekly", "biweekly", "semimonthly", "monthly", "quarterly", "annually"
     ]
     | None = None,
+    type: Literal["regular", "third_party_sick_pay"] | None = None,
     items: list[dict] | None = None,
     contractor_payments: list[dict] | None = None,
     idempotency_key: str | None = None,
@@ -99,6 +100,10 @@ async def create_external_payroll(
         period_end: Pay period end date (YYYY-MM-DD).
         payday: Payday date (YYYY-MM-DD).
         pay_frequency: Frequency at which the external payroll was paid.
+        type: The payroll's type. Defaults to ``regular``. Use
+            ``third_party_sick_pay`` for sick pay paid by an insurance carrier,
+            not the employer or its agent. Sick pay the employer or its agent
+            paid goes on a ``regular`` payroll.
         items: List of external payroll item dicts. Each may include "employee",
             "earnings" (list), "reimbursements" (list), "taxes" (list of dicts
             with "tax" and "amount"; optionally "taxable_wages" and
@@ -120,6 +125,8 @@ async def create_external_payroll(
     }
     if pay_frequency is not None:
         body["pay_frequency"] = pay_frequency
+    if type is not None:
+        body["type"] = type
     if items is not None:
         body["items"] = items
     if contractor_payments is not None:
@@ -143,6 +150,7 @@ async def update_external_payroll(
         "weekly", "biweekly", "semimonthly", "monthly", "quarterly", "annually"
     ]
     | None = None,
+    type: Literal["regular", "third_party_sick_pay"] | None = None,
     items: list[dict] | None = None,
     contractor_payments: list[dict] | None = None,
 ) -> dict:
@@ -154,6 +162,8 @@ async def update_external_payroll(
         period_end: Pay period end date (YYYY-MM-DD).
         payday: Payday date (YYYY-MM-DD).
         pay_frequency: Frequency at which the external payroll was paid.
+        type: The payroll's type. A payroll's type cannot be changed; omit or
+            send the existing value.
         items: List of external payroll item dicts (see create_external_payroll).
         contractor_payments: List of contractor payment dicts (see create_external_payroll).
 
@@ -169,6 +179,8 @@ async def update_external_payroll(
         body["payday"] = payday
     if pay_frequency is not None:
         body["pay_frequency"] = pay_frequency
+    if type is not None:
+        body["type"] = type
     if items is not None:
         body["items"] = items
     if contractor_payments is not None:
