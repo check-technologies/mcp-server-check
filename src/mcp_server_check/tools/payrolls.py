@@ -34,7 +34,12 @@ async def list_payrolls(
     limit: int | None = None,
     ids: list[str] | None = None,
     cursor: str | None = None,
-    type: list[Literal["regular", "off_cycle", "amendment", "balancing"]] | None = None,
+    type: list[
+        Literal[
+            "regular", "off_cycle", "amendment", "balancing", "third_party_sick_pay"
+        ]
+    ]
+    | None = None,
     status: Literal[
         "draft", "pending", "processing", "paid", "partially_paid", "failed"
     ]
@@ -55,8 +60,8 @@ async def list_payrolls(
         limit: Maximum number of results to return (default 25, max 25; a larger value still returns 25).
         ids: Filter to specific payroll IDs.
         cursor: Pagination cursor from a previous response.
-        type: Filter by payroll type(s) — "regular", "off_cycle", "amendment", or
-            "balancing". Multiple values are OR'd.
+        type: Filter by payroll type(s) — "regular", "off_cycle", "amendment",
+            "balancing", or "third_party_sick_pay". Multiple values are OR'd.
         status: Filter by payroll status — "draft", "pending", "processing", "paid", "partially_paid", or "failed".
         is_void: Filter to void payrolls (true) or non-void payrolls (false).
         managed: Filter by managed status.

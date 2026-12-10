@@ -616,7 +616,7 @@ def _register_resources(server: CheckMCP) -> None:
         },
         "payroll_type": {
             "description": "Valid values for the type field on payrolls.",
-            "values": ["regular", "off_cycle", "amendment"],
+            "values": ["regular", "off_cycle", "amendment", "third_party_sick_pay"],
         },
         "funding_payment_method": {
             "description": "Valid values for funding_payment_method on payrolls.",

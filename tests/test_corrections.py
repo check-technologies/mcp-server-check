@@ -235,6 +235,25 @@ async def test_add_external_payroll(mock_api, ctx):
 
 
 @pytest.mark.anyio
+async def test_add_external_payroll_sends_the_type(mock_api, ctx):
+    route = mock_api.post("/external_payrolls").mock(
+        return_value=httpx.Response(201, json={"id": "ep_new"})
+    )
+    await add_external_payroll(
+        ctx,
+        correction="cor_001",
+        company="com_001",
+        period_start="2026-08-01",
+        period_end="2026-08-31",
+        payday="2026-09-04",
+        type="third_party_sick_pay",
+    )
+    assert json.loads(route.calls.last.request.content)["type"] == (
+        "third_party_sick_pay"
+    )
+
+
+@pytest.mark.anyio
 async def test_create_correction_simulation_mode(mock_api, ctx):
     route = mock_api.post("/corrections").mock(
         return_value=httpx.Response(201, json={"id": "cor_new"})
