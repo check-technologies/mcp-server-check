@@ -91,6 +91,7 @@ Prefer the workflow tools when they fit — they combine multiple API calls in o
 - **get_company_overview**: Company + employees + payrolls + bank accounts
 - **get_employee_snapshot**: Employee + tax params + paystubs
 - **diagnose_payment**: Payment + attempts + originating payroll item
+- **get_wire_funding_status**: Was a payroll's wire received, and when employees get paid; applies the wire cutoffs in code. Use it for every wire timing question instead of reasoning through the cutoffs
 - **get_payroll_details**: Payroll + all items + contractor payments
 - **get_contractor_snapshot**: Contractor + payments + forms
 - **get_company_tax_overview**: Company tax params + elections + filings
