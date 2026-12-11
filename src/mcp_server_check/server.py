@@ -54,9 +54,9 @@ sensitive employee/contractor data.
 - **Company** → has Workplaces, Employees, Contractors, Pay Schedules, Bank Accounts
 - **Employee** (W-2) → has Earning Rates, Benefits, Post-Tax Deductions, Tax Params, Forms
 - **Contractor** (1099) → has Contractor Payments
-- **Payroll** → has Payroll Items (one per employee) and Contractor Payments
+- **Payroll** → has Payroll Items (one per employee) and Contractor Payments. Its status does not say whether a wire arrived: a wire-funded payroll can be `processing` while Check still waits for the money
 - **Payroll Item** → has Earnings, Reimbursements, Benefit/Deduction overrides
-- **Payment** → tracks actual money movement (ACH/wire), has Payment Attempts
+- **Payment** → tracks actual money movement (ACH/wire), has Payment Attempts. An attempt's `created_at` is when Check started expecting the money (for a wire, at approval), not when it arrived; the API has no arrival time. Whether a wire arrived is the funding attempt's status: `paid` means received
 
 ## Key Workflows
 

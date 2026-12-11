@@ -816,6 +816,28 @@ async def test_docstrings_carry_the_qa_findings():
 
 
 @pytest.mark.anyio
+async def test_descriptions_say_created_at_is_not_wire_receipt():
+    """Checkmate QA (Payments / Wires / Confirm wire received): Checkmate read
+    a wire attempt's created_at, which is payroll approval, as the time the
+    wire arrived, and a payroll's processing status as proof the wire came
+    in. Both led it to promise morning deposits for wires that landed on
+    payday or later."""
+    from mcp_server_check.server import SERVER_INSTRUCTIONS
+
+    server = _make_all_tools_server(ToolFilter())
+    tools = {t.name: t for t in await server.list_tools()}
+    for name in ("get_payment", "list_payment_attempts"):
+        description = tools[name].description
+        assert "created_at" in description
+        assert "approval" in description
+    assert "not say whether its funding wire arrived" in (
+        tools["get_payroll"].description
+    )
+    assert "not when it arrived" in SERVER_INSTRUCTIONS
+    assert "does not say whether a wire arrived" in SERVER_INSTRUCTIONS
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize(
     ("module", "tool", "path", "record"),
     [

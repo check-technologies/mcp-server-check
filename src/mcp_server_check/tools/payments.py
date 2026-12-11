@@ -106,6 +106,14 @@ async def get_payment(ctx: Ctx, payment_id: str) -> dict:
     retry, not just the final status, when the user asks whether a payment
     bounced or what happened to it.
 
+    No field says when money arrived. An attempt's created_at is when Check
+    opened it: for a wire-funded payroll that is approval, while Check is
+    still waiting for the wire, so it is not the time the wire was received.
+    A "paid" attempt means the money has arrived by now, not when. Do not
+    state a receipt time, or a deposit time worked out from wire cutoffs,
+    from these fields; say the wire is received, that the record has no
+    arrival time, and ask the user when it landed on their side.
+
     Args:
         payment_id: The Check payment ID.
     """
@@ -124,6 +132,11 @@ async def list_payment_attempts(
     failed, the ACH return code and reason. A payment with a failed attempt
     followed by a paid one was returned and successfully retried; a payment
     with only a failed attempt is still unfunded.
+
+    An attempt's created_at is when Check opened the attempt, not when money
+    moved. A wire attempt is created at payroll approval and turns "paid"
+    when the wire is received, which can be days later; the API exposes no
+    time for that. Never report created_at as the time a wire arrived.
 
     Args:
         payment: The Check payment ID.
