@@ -734,8 +734,7 @@ async def list_filings(
             month in lowercase ("january" to "december").
         status: Filter by filing status ("pending", "blocked", "submitted", "filed", or "inapplicable").
         correction: Filter to filings produced by these correction sessions (e.g. "cor_xxxxx").
-            Multiple values are OR'd (max 500 per request). Requires the corrections API for
-            the provider.
+            Multiple values are OR'd (max 500 per request).
     """
     return await check_api_list(
         ctx,
@@ -831,7 +830,6 @@ async def list_employee_tax_statements(
         correction: Filter to tax statements produced by these correction sessions
             (e.g. "cor_xxxxx"). Multiple values are OR'd (max 500 per request). At least
             one of employee, company, company_copy_bundle, or correction is required.
-            Requires the corrections API for the provider.
     """
     return await check_api_list(
         ctx,
@@ -914,10 +912,8 @@ async def list_contractor_tax_statements(
     """List contractor tax statements (1099s) for a contractor or a company.
 
     At least one of contractor, company, company_copy_bundle, or correction is
-    required when the corrections API is enabled for the provider; otherwise at
-    least one of contractor, company, or company_copy_bundle is required. The API
-    rejects an unscoped list. Partners without contractor tax statements enabled
-    get a 404.
+    required. The API rejects an unscoped list. Partners without contractor tax
+    statements enabled get a 404.
 
     Args:
         contractor: Filter to statements for this Check contractor ID
@@ -932,7 +928,6 @@ async def list_contractor_tax_statements(
             (inclusive), e.g. "2026-01-15T00:00:00Z".
         correction: Filter to tax statements produced by these correction sessions
             (e.g. "cor_xxxxx"). Multiple values are OR'd (max 500 per request).
-            Requires the corrections API for the provider.
         limit: Maximum number of results to return.
         cursor: Pagination cursor.
     """

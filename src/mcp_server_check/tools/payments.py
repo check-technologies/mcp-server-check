@@ -70,9 +70,8 @@ async def list_payments(
         completion_date_after: Filter to payments with completion date on or after this date (YYYY-MM-DD).
         completion_date_before: Filter to payments with completion date on or before this date (YYYY-MM-DD).
         parent_id: Filter to payments whose parent_id matches (e.g. "pay_xxxxx",
-            "itm_xxxxx", "cpa_xxxxx", or "cor_xxxxx" for correction parents when
-            your account has the corrections API). Multiple values are OR'd (max
-            100 per request).
+            "itm_xxxxx", "cpa_xxxxx", or "cor_xxxxx" for correction parents).
+            Multiple values are OR'd (max 100 per request).
         limit: Maximum number of results to return (default 25, max 100).
         cursor: Pagination cursor.
     """
@@ -231,8 +230,7 @@ async def reverse_payment(
 ) -> dict:
     """Reverse a completed payout payment.
 
-    Requires the corrections API for your Check account. Use GET payment to read
-    can_reverse and reversal_deadline before calling.
+    Use GET payment to read can_reverse and reversal_deadline before calling.
 
     Args:
         payment_id: The Check payment ID (e.g. "pyt_xxxxx").
