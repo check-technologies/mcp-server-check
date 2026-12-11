@@ -8,6 +8,13 @@ An [MCP](https://modelcontextprotocol.io/) server that wraps the [Check Payroll 
 
 ## Quickstart
 
+There are two ways to use the server:
+
+- **Hosted.** Check runs the server for you, with [code mode](#code-mode) on. Ask your Check point of contact for the connector URL, then add it to your MCP client as a remote server.
+- **Local.** Run it yourself over stdio. A local install has no sandbox to run programs in, so it serves [dynamic mode](#dynamic-mode) instead of code mode.
+
+To run it locally:
+
 ```bash
 git clone https://github.com/check-technologies/mcp-server-check.git
 cd mcp-server-check
@@ -21,8 +28,9 @@ CHECK_API_KEY=your-key uv run mcp-server-check
 |---|---|---|---|
 | `CHECK_API_KEY` | Yes | — | Your Check API key (Bearer token) |
 | `CHECK_API_BASE_URL` | No | `https://sandbox.checkhq.com` | API base URL |
-| `CHECK_TOOL_MODE` | No | `dynamic` | Tool mode: `dynamic` (3 meta-tools) or `all` (all tools individually) |
-| `CHECK_CODE_MODE` | No | — | Set to `1`, `true`, or `yes` to replace dynamic mode's three meta-tools with `get_stubs` and `run_code` (see [Code Mode](#code-mode-experimental)); a remote client can opt in per request with the `X-MCP-Code-Mode` header instead |
+| `CHECK_TOOL_MODE` | No | `dynamic` | Tool mode: `dynamic` (meta-tools: [code mode](#code-mode) where available, otherwise [dynamic mode](#dynamic-mode)) or `all` (all tools individually, legacy) |
+| `CHECK_CODE_MICROVM_IMAGE` | No | — | MicroVM image that `run_code` programs run in. Code mode exists only when this is set; see [Code Mode](#code-mode) |
+| `CHECK_CODE_MODE` | No | on when `CHECK_CODE_MICROVM_IMAGE` is set | Set to `0`, `false`, or `no` to serve dynamic mode instead of code mode. A remote client can switch it per request with the `X-MCP-Code-Mode` header |
 | `CHECK_CODE_TIMEOUT_SECS` | No | `60` | Code mode: wall-clock budget for one `run_code` program |
 | `CHECK_CODE_MAX_CALLS` | No | `200` | Code mode: most tool calls one program may make |
 | `CHECK_CODE_CONCURRENCY` | No | `8` | Code mode: most tool calls one program runs at once |
@@ -148,43 +156,43 @@ X-MCP-Exclude-Money-Movement: true
 X-MCP-Exclude-Destructive: true
 ```
 
-Header and query-parameter settings are merged with the environment settings, taking the most restrictive value for each. They can narrow what the environment configuration exposes but never widen it: a tool is listed and callable only when both the environment settings and the request allow it. If the server sets `CHECK_TOOLSETS=companies`, an `X-MCP-Tools` header cannot reach a tool outside `companies`; if it sets `CHECK_READ_ONLY=1` or a category exclusion, no header can turn it off. The precedence above applies within each side, so the server's `tools` and the client's `tools` each override only their own side's `toolsets`. Preview toolsets and [code mode](#code-mode-experimental) are the exceptions: either side can opt in. The result budget is another: `X-MCP-Result-Budget: 0` opts a request out of `CHECK_MAX_RESULT_CHARS`, so list results arrive whole with their `next_cursor`. The budget protects the caller's own context window, so a caller that is a program can turn it off; `CHECK_MAX_RESPONSE_BYTES` still applies. Any other value keeps the budget.
+Header and query-parameter settings are merged with the environment settings, taking the most restrictive value for each. They can narrow what the environment configuration exposes but never widen it: a tool is listed and callable only when both the environment settings and the request allow it. If the server sets `CHECK_TOOLSETS=companies`, an `X-MCP-Tools` header cannot reach a tool outside `companies`; if it sets `CHECK_READ_ONLY=1` or a category exclusion, no header can turn it off. The precedence above applies within each side, so the server's `tools` and the client's `tools` each override only their own side's `toolsets`. Preview toolsets and [code mode](#code-mode) are the exceptions. Either side can opt into a preview toolset. For code mode, the request's value wins in either direction, so a client can opt in or out. The result budget is another: `X-MCP-Result-Budget: 0` opts a request out of `CHECK_MAX_RESULT_CHARS`, so list results arrive whole with their `next_cursor`. The budget protects the caller's own context window, so a caller that is a program can turn it off; `CHECK_MAX_RESPONSE_BYTES` still applies. Any other value keeps the budget.
 
-### Dynamic Tool Mode (Default)
+### Tool Modes
 
-By default, the server runs in dynamic mode (`CHECK_TOOL_MODE=dynamic`), exposing 3 meta-tools instead of all individual tools. This avoids sending every tool schema to the LLM upfront, saving significant context window space.
+The server never sends all of its tool schemas up front. It serves one of two small sets of meta-tools instead:
 
-- **`search_tools(query, toolset?, limit?)`** — Search for tools by keyword with synonym matching. Returns matching tools with their full parameter schemas.
-- **`list_toolsets()`** — List all available toolsets with descriptions and example tools.
-- **`run_tool(tool_name, arguments?)`** — Execute a tool by name with a dict of arguments.
+| Mode | Tools | When |
+|---|---|---|
+| [Code mode](#code-mode) | `get_stubs`, `run_code` | Default on a server with `CHECK_CODE_MICROVM_IMAGE`, such as the hosted Check MCP |
+| [Dynamic mode](#dynamic-mode) | `search_tools`, `list_toolsets`, `run_tool` | Default on a local install, or when code mode is switched off |
 
-The LLM workflow becomes: browse toolsets or search for relevant tools → review their parameter schemas → call `run_tool` with the correct arguments. All filtering (`CHECK_TOOLSETS`, `CHECK_READ_ONLY`, etc.) is applied at both the search and execution layers.
-
-Set `CHECK_TOOL_MODE=all` to expose all tools individually (legacy mode):
+Set `CHECK_TOOL_MODE=all` to expose every tool individually instead (legacy mode). Code mode has no effect in that mode.
 
 ```bash
 CHECK_TOOL_MODE=all CHECK_API_KEY=your-key uv run mcp-server-check
 ```
 
-### Code Mode (experimental)
+### Code Mode
 
 Code mode follows the pattern described by [Cloudflare](https://blog.cloudflare.com/code-mode/) and [Rippling](https://www.rippling.com/blog/building-mcp-server): instead of one tool call per API request, the model writes a short Python program that calls many tools and returns only the answer. Intermediate results never pass through the model's context.
 
-Each program runs in an isolated VM, so code mode is available only on a server configured to start one, such as the hosted Check MCP. On a local install, `CHECK_CODE_MODE`, the header, and the query parameter have no effect, and the server keeps the dynamic-mode tools.
+Each program runs in an isolated VM, so code mode is available only on a server configured to start one with `CHECK_CODE_MICROVM_IMAGE`. On such a server it is on by default. Set `CHECK_CODE_MODE=0` to serve dynamic mode instead. On a server without an image, `CHECK_CODE_MODE`, the header, and the query parameter have no effect.
 
-A dynamic-mode server can also switch it on per request, which lets a remote deployment roll it out client by client:
+A remote client can switch code mode for its own requests:
 
 ```
 # Remote: header
-X-MCP-Code-Mode: 1
+X-MCP-Code-Mode: 0    # opt out, and get the dynamic-mode tools
+X-MCP-Code-Mode: 1    # opt in, on a server that set CHECK_CODE_MODE=0
 
 # Remote: query parameter, for clients that can only be configured with a URL
-https://<server>/mcp?code_mode=1
+https://<server>/mcp?code_mode=0
 ```
 
-Without the header, a dynamic-mode server lists only the three meta-tools and refuses calls to `run_code` and `get_stubs`. With it, only `get_stubs` and `run_code` are listed and the three meta-tools are refused, so every API call goes through a program. To refuse the opt-in, set `CHECK_EXCLUDE_TOOLS=run_code,get_stubs` on the server. The code-mode server instructions are only sent when the server itself sets `CHECK_CODE_MODE`; a client enabling it by header relies on the tool descriptions. Code mode is part of dynamic mode, so it has no effect under `CHECK_TOOL_MODE=all`.
+With code mode on, only `get_stubs` and `run_code` are listed and the dynamic-mode tools are refused, so every API call goes through a program. With it off, only the dynamic-mode tools are listed and `run_code` and `get_stubs` are refused. To refuse code mode outright, set `CHECK_EXCLUDE_TOOLS=run_code,get_stubs` on the server. The server instructions carry a code-mode section whenever the server defaults to code mode, and it tells the model to ignore it when the dynamic-mode tools are listed.
 
-Code mode replaces the three dynamic-mode tools with two, so every API call goes through a program:
+The two code-mode tools:
 
 - **`get_stubs(query?, toolset?, tools?, full?)`** — With no arguments, the catalog: every toolset with its description and each tool's argument names (optional ones marked `name=`), write tools marked with `*`. With a keyword `query` or a `toolset`, typed Python signatures for the `check` module, one `async def` per tool with a one-line summary. With a list of `tools`, or `full=True`, each stub carries the tool's full docstring. The `check://stubs` resource is the compact stub file for every tool the request may see, so a client can hold it for a whole session and call `get_stubs(tools=[...])` only for the documentation of the tools it is about to use.
 - **`run_code(code, writes?)`** — Run a program. The `check` module is pre-imported and exposes every allowed tool as an async function; the program's last expression is returned along with anything it printed and a trace of every tool call it made (tool, arguments, status, duration). The `CHECK_MAX_RESULT_CHARS` budget applies to the program's result and logs only, not to the call trace; past 40 calls the trace drops each call's arguments and says so.
@@ -199,13 +207,7 @@ snapshots = await asyncio.gather(
 [e["id"] for e in snapshots if not e.get("bank_accounts")]
 ```
 
-How it works:
-
-1. **Stubs come from the tool functions.** `code_mode.render_stubs` introspects the same functions `run_tool` runs (signature, defaults, docstring) and renders a `.pyi`-style stub file for the `check` module. There is no second catalog to keep in sync; a new tool gets a stub automatically.
-2. **Each program gets a fresh sandbox.** `run_code` starts an isolated VM for the program, sends it the program and the names of the tools it may call, and terminates the VM when the program ends. The program runs in CPython with the standard library, and the `check` module inside the VM sends each call back to the server.
-3. **Calls proxy back to the host.** When the program awaits `check.list_employees(...)`, the host runs the tool through `ToolIndex.run`, so validation, the `ToolFilter`, and error conversion apply as they do for `run_tool`. MCP middleware runs once, around `run_code` itself, so failed reports inside a program don't get recovery `alternatives` or `hints`, and the server logs a failed program's call trace without its arguments, output, or source. Only the tool's result crosses back into the sandbox; the API key never does.
-4. **The result is the program's last expression** plus captured `print` output and a call trace (tool, arguments, status, duration). A failed API call raises `check.APIError` inside the sandbox: a `RuntimeError` whose message is the usual JSON error payload, with `status_code`, `type` (`not_found`, `permission_denied`, `validation_error`), `detail`, and `payload` as attributes so a program can branch on a 404 without parsing the message. Catch it around the one call that may fail, or gather with `return_exceptions=True`, to keep the rest of the program going; an uncaught error ends the program and returns the trace so far.
-5. **Every call is visible.** The trace comes back as its own content block, one line per call, and the server instructions tell the model to repeat it when reporting the result. While the program runs, each finished call is also sent as an MCP progress notification (`list_employees(company='com_x') ok 340ms`), which clients that request progress, such as Claude Code, show on the running tool. MCP has no per-call approval inside a program; that is what the `writes` declaration is for.
+For how programs run, see [docs/code-mode.md](docs/code-mode.md).
 
 Guardrails:
 
@@ -214,7 +216,19 @@ Guardrails:
 - Programs run in CPython with the standard library and no third-party packages. The program's last expression is the answer, serialized by the server, so programs rarely need `json` at all. A program that calls a tool missing from `check` gets a note saying whether the tool doesn't exist, is hidden by the server's configuration, or is a write it didn't declare.
 - Each program gets its own sandbox with a time budget, a call budget, and a concurrency cap on API calls, and the server runs at most `CHECK_CODE_MAX_PROGRAMS` of them at once (see the `CHECK_CODE_*` variables in the configuration table). When a program ends with calls still in flight (a timeout, or one call of a `gather` failing), the host cancels them and they show `"status": "pending"` in the trace; a pending write may already have landed. Throttled calls (HTTP 429) are retried by the host with the wait the API asks for, and one throttled call pauses every call of the program for that long, so a `gather` of a hundred calls drains at the rate the API allows instead of each call discovering the limit on its own. A read whose connection dropped is retried the same way; a write is not, since it may have landed. The trace records the retries.
 
+### Dynamic Mode
+
+Dynamic mode is what a local install serves, and what a code-mode server serves to a client that opts out. It exposes 3 meta-tools:
+
+- **`search_tools(query, toolset?, limit?)`** — Search for tools by keyword with synonym matching. Returns matching tools with their full parameter schemas.
+- **`list_toolsets()`** — List all available toolsets with descriptions and example tools.
+- **`run_tool(tool_name, arguments?)`** — Execute a tool by name with a dict of arguments.
+
+The LLM workflow becomes: browse toolsets or search for relevant tools → review their parameter schemas → call `run_tool` with the correct arguments. All filtering (`CHECK_TOOLSETS`, `CHECK_READ_ONLY`, etc.) is applied at both the search and execution layers.
+
 ## Usage with Claude Desktop
+
+These steps run the server locally, in dynamic mode. To use the hosted server, add its URL as a custom connector instead.
 
 Add to your `claude_desktop_config.json`:
 
@@ -238,7 +252,11 @@ Add to your `claude_desktop_config.json`:
 claude mcp add check -- uv run --directory /path/to/mcp-server-check mcp-server-check
 ```
 
-Then set the `CHECK_API_KEY` environment variable in your shell before running Claude Code.
+Then set the `CHECK_API_KEY` environment variable in your shell before running Claude Code. This runs the server locally, in dynamic mode. To use the hosted server in code mode, add it as a remote server instead:
+
+```bash
+claude mcp add --transport http check <hosted-connector-url>
+```
 
 ## Available Tools
 
