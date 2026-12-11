@@ -532,7 +532,7 @@ Asynchronous reporting. `create_report_run` returns a `run_` ID, `get_report_run
 | `retry_payment` | POST | Retry a failed payment, to a new `bank_account` or by `payment_type` |
 | `refund_payment` | POST | Refund a payment |
 | `cancel_payment` | POST | Cancel a payment |
-| `reverse_payment` | POST | Reverse a completed payout (corrections API) |
+| `reverse_payment` | POST | Reverse a completed payout |
 | `simulate_complete_payment` | POST | Settle one pending payment (sandbox, manual simulation mode) |
 | `simulate_fail_payment` | POST | Fail one pending payment so it can be retried (sandbox, manual simulation mode) |
 
