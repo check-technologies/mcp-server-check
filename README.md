@@ -4,7 +4,7 @@
 
 > **Terms of Service** — By using this MCP server to access the Check API, you agree to the [MCP Usage Terms](TERMS_OF_SERVICE.md), which are in addition to your existing agreement with Check.
 
-An [MCP](https://modelcontextprotocol.io/) server that wraps the [Check Payroll API](https://docs.checkhq.com/), providing 309 tools for managing companies, employees, contractors, payrolls, tax configuration, embedded components, and more.
+An [MCP](https://modelcontextprotocol.io/) server that wraps the [Check Payroll API](https://docs.checkhq.com/), providing 301 tools for managing companies, employees, contractors, payrolls, tax configuration, embedded components, and more.
 
 ## Quickstart
 
@@ -242,13 +242,14 @@ Then set the `CHECK_API_KEY` environment variable in your shell before running C
 
 ## Available Tools
 
-309 tools organized across 21 categories. All list tools support `limit` and `cursor` parameters for cursor-based pagination — pass the `cursor` value from a previous response to fetch the next page.
+301 tools organized across 23 categories. All list tools support `limit` and `cursor` parameters for cursor-based pagination — pass the `cursor` value from a previous response to fetch the next page.
 
-### Companies (31 tools)
+### Companies (26 tools)
 
 | Tool | Method | Description |
 |---|---|---|
 | `list_companies` | GET | List companies with optional filters |
+| `search_companies` | GET | Search companies by name; hits are ids and names, so call `get_company` for a full record |
 | `get_company` | GET | Get details for a specific company |
 | `create_company` | POST | Create a new company |
 | `update_company` | PATCH | Update an existing company |
@@ -279,6 +280,7 @@ Then set the `CHECK_API_KEY` environment variable in your shell before running C
 | Tool | Method | Description |
 |---|---|---|
 | `list_employees` | GET | List employees with optional filters |
+| `search_employees` | GET | Search employees by name; hits are ids and names, so call `get_employee` for a full record |
 | `get_employee` | GET | Get details for a specific employee |
 | `create_employee` | POST | Create a new employee |
 | `update_employee` | PATCH | Update an existing employee |
@@ -293,7 +295,6 @@ Then set the `CHECK_API_KEY` environment variable in your shell before running C
 | `update_employee_company_defined_attributes` | PATCH | Update company-defined attributes |
 | `get_employee_reciprocity_elections` | GET | Get reciprocity elections |
 | `update_employee_reciprocity_elections` | PATCH | Update reciprocity elections |
-| `reveal_employee_ssn` | GET | Reveal employee SSN |
 | `authorize_employee_partner` | POST | Authorize a partner for an employee |
 
 ### Contractors (10 tools)
@@ -301,6 +302,7 @@ Then set the `CHECK_API_KEY` environment variable in your shell before running C
 | Tool | Method | Description |
 |---|---|---|
 | `list_contractors` | GET | List contractors with optional filters |
+| `search_contractors` | GET | Search contractors by name; hits are ids and names, so call `get_contractor` for a full record |
 | `get_contractor` | GET | Get details for a specific contractor |
 | `create_contractor` | POST | Create a new contractor |
 | `update_contractor` | PATCH | Update an existing contractor |
@@ -309,7 +311,6 @@ Then set the `CHECK_API_KEY` environment variable in your shell before running C
 | `get_contractor_payment_for_payroll` | GET | Get contractor payment for a payroll |
 | `list_contractor_forms` | GET | List forms for a contractor |
 | `submit_contractor_form` | POST | Submit a contractor form |
-| `reveal_contractor_ssn` | GET | Reveal contractor SSN/EIN |
 
 ### Workplaces (4 tools)
 
@@ -320,7 +321,7 @@ Then set the `CHECK_API_KEY` environment variable in your shell before running C
 | `create_workplace` | POST | Create a new workplace |
 | `update_workplace` | PATCH | Update an existing workplace |
 
-### Payrolls (19 tools)
+### Payrolls (20 tools)
 
 | Tool | Method | Description |
 |---|---|---|
@@ -454,7 +455,7 @@ Pay schedules, benefits, post-tax deductions, company benefits, earning rates, e
 | `get_net_pay_split` | GET | Get a specific net pay split |
 | `create_net_pay_split` | POST | Create a net pay split |
 
-### Bank Accounts (6 tools)
+### Bank Accounts (5 tools)
 
 | Tool | Method | Description |
 |---|---|---|
@@ -463,7 +464,6 @@ Pay schedules, benefits, post-tax deductions, company benefits, earning rates, e
 | `create_bank_account` | POST | Create a new bank account |
 | `update_bank_account` | PATCH | Update a bank account |
 | `delete_bank_account` | DELETE | Delete a bank account |
-| `reveal_bank_account_number` | GET | Reveal full account number |
 
 ### Documents (19 tools)
 
@@ -637,12 +637,15 @@ Enabled per partner; without access every endpoint returns not found.
 | `get_webhook_delivery` | GET | Get a webhook delivery |
 | `retry_webhook_delivery` | POST | Re-enqueue a webhook delivery (sandbox only) |
 
-### Platform (32 tools)
+### Platform (34 tools)
 
-Notifications, communications, usage, integrations, accounting, company groups, addresses, setups, and requirements.
+Console users, notifications, communications, usage, integrations, accounting, company groups, addresses, setups, and requirements.
 
 | Tool | Method | Description |
 |---|---|---|
+| **Users** | | |
+| `list_users` | GET | List the Console users for your organization, newest first |
+| `get_user` | GET | Get a Console user for your organization |
 | **Notifications** | | |
 | `list_notifications` | GET | List notifications |
 | `get_notification` | GET | Get a specific notification |
@@ -686,18 +689,28 @@ Notifications, communications, usage, integrations, accounting, company groups, 
 | **Reports** | | |
 | `get_applied_for_ids_report` | GET | Get the provider-wide applied-for IDs report as JSON or CSV (Console sessions only; otherwise use `get_company_report` with `applied_for_ids_detailed`) |
 
-### Embedded Components (35 tools)
+### Embedded Components (2 tools)
 
-Generate embeddable UI component URLs via `POST /{entity_type}/{entity_id}/components/{component_type}`. All tools accept an `entity_id` and optional `data` configuration.
+Generate embeddable UI component URLs via `POST /{entity_type}/{entity_id}/components/{component_type}`.
 
-**Company components (26):**
-`create_company_previous_provider_access_component`, `create_company_accounting_integration_component`, `create_company_authorization_documents_component`, `create_company_business_details_component`, `create_company_checklist_component`, `create_company_company_reports_component`, `create_company_connect_bank_account_component`, `create_company_details_component`, `create_company_early_enrollment_component`, `create_company_employee_setup_component`, `create_company_filing_authorization_component`, `create_company_filing_preview_component`, `create_company_full_service_setup_submission_component`, `create_company_integrations_component`, `create_company_integrations_authorize_component`, `create_company_pay_history_component`, `create_company_payment_setup_component`, `create_company_progress_tracker_component`, `create_company_run_payroll_component`, `create_company_signatory_agreements_component`, `create_company_tax_documents_component`, `create_company_tax_setup_component`, `create_company_team_setup_component`, `create_company_terms_of_service_component`, `create_company_verification_documents_component`
+| Tool | Method | Description |
+|---|---|---|
+| `list_component_types` | — | List the component types each entity type (company, employee, contractor) supports |
+| `create_component` | POST | Create an embeddable component URL for a company, employee, or contractor, with an optional `subtype` and `data` configuration |
 
-**Employee components (9):**
-`create_employee_benefits_component`, `create_employee_payment_setup_component`, `create_employee_paystubs_component`, `create_employee_post_tax_deductions_component`, `create_employee_profile_component`, `create_employee_ssn_setup_component`, `create_employee_tax_documents_component`, `create_employee_tax_setup_component`, `create_employee_withholdings_setup_component`
+### Workflows (7 tools)
 
-**Contractor components (1):**
-`create_contractor_tax_documents_component`
+Composite tools that combine several API calls into one result.
+
+| Tool | Description |
+|---|---|
+| `get_company_overview` | Company with its employees, payrolls, and bank accounts |
+| `get_employee_snapshot` | Employee with tax params and paystubs |
+| `get_contractor_snapshot` | Contractor with payments and forms |
+| `get_payroll_details` | Payroll with all its items and contractor payments |
+| `diagnose_payment` | Payment with its attempts and originating payroll item |
+| `get_company_tax_overview` | Company tax params, elections, and filings |
+| `get_onboarding_status` | Company onboarding readiness: workplaces, employees, bank accounts, and setup requirements |
 
 ## Development
 
@@ -705,7 +718,7 @@ Generate embeddable UI component URLs via `POST /{entity_type}/{entity_id}/compo
 git clone https://github.com/check-technologies/mcp-server-check.git
 cd mcp-server-check
 uv sync --group dev
-uv run pytest  # 311 tests
+uv run pytest
 ```
 
 ### Pre-commit hooks
