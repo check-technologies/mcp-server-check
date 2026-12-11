@@ -10,7 +10,7 @@ An [MCP](https://modelcontextprotocol.io/) server that wraps the [Check Payroll 
 
 There are two ways to use the server:
 
-- **Hosted.** Check runs the server for you, with [code mode](#code-mode) on. Ask your Check point of contact for the connector URL, then add it to your MCP client as a remote server.
+- **Hosted.** Check runs the server for you, with [code mode](#code-mode) on. Add `https://mcp.sandbox.checkhq.com/check/mcp` (sandbox) or `https://mcp.checkhq.com/check/mcp` (production) to your MCP client as a remote server. See the [hosted setup guide](https://docs.checkhq.com/docs/hosted-remote) for each client.
 - **Local.** Run it yourself over stdio. A local install has no sandbox to run programs in, so it serves [dynamic mode](#dynamic-mode) instead of code mode.
 
 To run it locally:
@@ -255,7 +255,7 @@ claude mcp add check -- uv run --directory /path/to/mcp-server-check mcp-server-
 Then set the `CHECK_API_KEY` environment variable in your shell before running Claude Code. This runs the server locally, in dynamic mode. To use the hosted server in code mode, add it as a remote server instead:
 
 ```bash
-claude mcp add --transport http check <hosted-connector-url>
+claude mcp add --transport http check https://mcp.sandbox.checkhq.com/check/mcp
 ```
 
 ## Available Tools
