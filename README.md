@@ -529,6 +529,7 @@ Asynchronous reporting. `create_report_run` returns a `run_` ID, `get_report_run
 | `list_payments` | GET | List payments |
 | `get_payment` | GET | Get a specific payment |
 | `list_payment_attempts` | GET | List payment attempts |
+| `get_payment_attempt` | GET | Get one payment attempt by its `pya_` ID |
 | `retry_payment` | POST | Retry a failed payment, to a new `bank_account` or by `payment_type` |
 | `refund_payment` | POST | Refund a payment |
 | `cancel_payment` | POST | Cancel a payment |

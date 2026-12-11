@@ -11,6 +11,7 @@ from mcp_server_check.tools.payments import (
     cancel_payment,
     get_payment,
     list_payment_attempts,
+    get_payment_attempt,
     list_payments,
     retry_payment,
     reverse_payment,
@@ -98,6 +99,15 @@ async def test_list_payment_attempts(mock_api, ctx):
     assert result["results"] == [{"id": "pa_001"}]
     req = mock_api.get("/payment_attempts").calls.last.request
     assert req.url.params["payment"] == "pyt_001"
+
+
+@pytest.mark.anyio
+async def test_get_payment_attempt(mock_api, ctx):
+    mock_api.get("/payment_attempts/pya_001").mock(
+        return_value=httpx.Response(200, json={"id": "pya_001", "status": "processing"})
+    )
+    result = await get_payment_attempt(ctx, payment_attempt_id="pya_001")
+    assert result["status"] == "processing"
 
 
 @pytest.mark.anyio
