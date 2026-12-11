@@ -64,11 +64,24 @@ def code_server(monkeypatch):
 
 
 @pytest.fixture
-def dynamic_server(monkeypatch):
-    """A plain dynamic-mode server: code mode is off unless a request opts in."""
+def default_server(monkeypatch):
+    """A server with a MicroVM image and no CHECK_CODE_MODE: code mode is on."""
     monkeypatch.setenv("CHECK_API_KEY", "test-key")
     monkeypatch.delenv("CHECK_API_BASE_URL", raising=False)
     monkeypatch.delenv("CHECK_CODE_MODE", raising=False)
+    monkeypatch.delenv("CHECK_TOOL_MODE", raising=False)
+    monkeypatch.setenv("CHECK_CODE_TIMEOUT_SECS", "20")
+    server = CheckMCP("Test Default", lifespan=lifespan)
+    setup_tools(server)
+    return server
+
+
+@pytest.fixture
+def dynamic_server(monkeypatch):
+    """A server with CHECK_CODE_MODE=0: code mode is off unless a request opts in."""
+    monkeypatch.setenv("CHECK_API_KEY", "test-key")
+    monkeypatch.delenv("CHECK_API_BASE_URL", raising=False)
+    monkeypatch.setenv("CHECK_CODE_MODE", "0")
     monkeypatch.delenv("CHECK_TOOL_MODE", raising=False)
     monkeypatch.setenv("CHECK_CODE_TIMEOUT_SECS", "20")
     server = CheckMCP("Test Dynamic", lifespan=lifespan)
@@ -268,33 +281,77 @@ async def test_code_mode_refuses_dynamic_tools(code_server):
             assert "run_code" in result.content[0].text
 
 
-# --- enabling code mode per request ---
+# --- code mode by default, and switching it per request ---
 
 
 class TestCodeModeFlag:
     def test_header(self):
         assert ToolFilter.from_headers({"x-mcp-code-mode": "1"}).code_mode is True
         assert ToolFilter.from_headers({"x-mcp-code-mode": "0"}).code_mode is False
-        assert ToolFilter.from_headers({}).code_mode is False
+        assert ToolFilter.from_headers({"x-mcp-code-mode": "off"}).code_mode is False
+        assert ToolFilter.from_headers({}).code_mode is None
 
     def test_query_param(self):
         assert ToolFilter.from_query_params({"code_mode": "true"}).code_mode is True
-        assert ToolFilter.from_query_params({}).code_mode is False
+        assert ToolFilter.from_query_params({"code_mode": "0"}).code_mode is False
+        assert ToolFilter.from_query_params({}).code_mode is None
 
     def test_env(self, monkeypatch):
         monkeypatch.delenv("CHECK_CODE_MODE", raising=False)
-        assert ToolFilter.from_env().code_mode is False
+        assert ToolFilter.from_env().code_mode is None
         monkeypatch.setenv("CHECK_CODE_MODE", "1")
         assert ToolFilter.from_env().code_mode is True
         monkeypatch.setenv("CHECK_CODE_MODE", "0")
         assert ToolFilter.from_env().code_mode is False
 
-    def test_either_side_can_opt_in(self):
+    def test_request_value_wins_in_either_direction(self):
         on = ToolFilter(code_mode=True)
-        off = ToolFilter()
+        off = ToolFilter(code_mode=False)
+        unset = ToolFilter()
         assert off.merge(on).code_mode is True
-        assert on.merge(off).code_mode is True
-        assert off.merge(off).code_mode is False
+        assert on.merge(off).code_mode is False
+        assert on.merge(unset).code_mode is True
+        assert off.merge(unset).code_mode is False
+        assert unset.merge(unset).code_mode is None
+
+
+@pytest.mark.anyio
+async def test_code_mode_is_the_default_with_a_microvm_image(default_server):
+    async with Client(default_server) as client:
+        names = {t.name for t in await client.list_tools()}
+    assert names == {"get_stubs", "run_code"}
+
+
+@pytest.mark.anyio
+async def test_header_opts_out_of_default_code_mode(monkeypatch, default_server):
+    _attach_request(monkeypatch, _FakeRequest(headers={"x-mcp-code-mode": "0"}))
+    async with Client(default_server) as client:
+        names = {t.name for t in await client.list_tools()}
+        assert names == {"search_tools", "list_toolsets", "run_tool"}
+        result = await client.call_tool("run_code", {"code": "1"}, raise_on_error=False)
+    assert result.is_error
+    assert "code mode is off" in result.content[0].text
+
+
+@pytest.mark.anyio
+async def test_query_param_opts_out_of_env_code_mode(monkeypatch, code_server):
+    _attach_request(monkeypatch, _FakeRequest(query_params={"code_mode": "0"}))
+    async with Client(code_server) as client:
+        names = {t.name for t in await client.list_tools()}
+    assert names == {"search_tools", "list_toolsets", "run_tool"}
+
+
+def test_code_mode_instructions_follow_the_default(monkeypatch):
+    from mcp_server_check import server as server_module
+
+    monkeypatch.delenv("CHECK_TOOL_MODE", raising=False)
+    monkeypatch.delenv("CHECK_CODE_MODE", raising=False)
+    assert "## Code Mode" in server_module._create_server().instructions
+    monkeypatch.setenv("CHECK_CODE_MODE", "0")
+    assert "## Code Mode" not in server_module._create_server().instructions
+    monkeypatch.delenv("CHECK_CODE_MICROVM_IMAGE")
+    monkeypatch.delenv("CHECK_CODE_MODE")
+    assert "## Code Mode" not in server_module._create_server().instructions
 
     def test_opt_in_does_not_relax_policy(self):
         policy = ToolFilter(read_only=True)
@@ -548,6 +605,8 @@ def _env_server(monkeypatch, tool_mode: str, **env: str) -> CheckMCP:
         "CHECK_CODE_MODE",
     ):
         monkeypatch.delenv(name, raising=False)
+    # Code mode is the default with a MicroVM image; these tests opt in.
+    monkeypatch.setenv("CHECK_CODE_MODE", "0")
     for name, value in env.items():
         monkeypatch.setenv(name, value)
     server = CheckMCP("Test Env Filter", lifespan=lifespan)

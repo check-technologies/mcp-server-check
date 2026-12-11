@@ -112,8 +112,9 @@ Prefer the workflow tools when they fit — they combine multiple API calls in o
 CODE_MODE_INSTRUCTIONS = """\
 
 ## Code Mode
-This server runs in code mode: every Check API call happens inside a Python \
-program you write and run with run_code. A single call is a one-line program.
+When run_code is listed, every Check API call happens inside a Python \
+program you write and run with run_code. A single call is a one-line program. \
+When search_tools and run_tool are listed instead, ignore this section.
 - The `check` module is already imported, and so are `asyncio` and `json`. \
 `check` has one async function per Check tool, named as get_stubs lists \
 them. Call them with keyword arguments and `await` them; use asyncio.gather \
@@ -151,12 +152,13 @@ programs where you can.
 """
 
 
-# Dynamic mode registers both sets and shows one of them per request: the
-# dynamic tools, or, when the active filter has code_mode set (CHECK_CODE_MODE=1
-# for every request, the X-MCP-Code-Mode header or code_mode query parameter
-# for one), only the code-mode tools, so every API call goes through run_code.
-# CHECK_EXCLUDE_TOOLS still hides the code-mode tools, so a server can refuse
-# the opt-in.
+# Dynamic mode registers both sets and shows one of them per request. Code
+# mode is the default wherever programs can run (CHECK_CODE_MICROVM_IMAGE is
+# set): only the code-mode tools are listed, so every API call goes through
+# run_code. CHECK_CODE_MODE=0 turns it off for every request, and the
+# X-MCP-Code-Mode header or code_mode query parameter turns it on or off for
+# one; with it off, the dynamic tools are listed instead. CHECK_EXCLUDE_TOOLS
+# still hides the code-mode tools, so a server can refuse code mode outright.
 CODE_MODE_TOOLS: frozenset[str] = frozenset({"get_stubs", "run_code"})
 DYNAMIC_TOOLS: frozenset[str] = frozenset({"search_tools", "list_toolsets", "run_tool"})
 
@@ -197,8 +199,9 @@ class CheckMCP(FastMCP):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self._registry: dict[str, str] = {}
-        # Without a MicroVM image, CHECK_CODE_MODE and the request opt-ins
-        # are ignored, so the request gets the normal tools.
+        # Code mode is on by default when a MicroVM image is configured.
+        # Without one, CHECK_CODE_MODE and the request switches are ignored,
+        # so the request gets the dynamic tools.
         self._code_mode_available = code_mode_available()
         self._static_filter: ToolFilter = self._usable(ToolFilter.from_env())
         self._tool_index: ToolIndex | None = None
@@ -214,8 +217,10 @@ class CheckMCP(FastMCP):
             self.add_middleware(result_budget)
 
     def _usable(self, tf: ToolFilter) -> ToolFilter:
-        if tf.code_mode and not self._code_mode_available:
-            return dataclasses.replace(tf, code_mode=False)
+        """Resolve code_mode: on unless switched off, and only with an image."""
+        code_mode = self._code_mode_available and tf.code_mode is not False
+        if tf.code_mode is not code_mode:
+            return dataclasses.replace(tf, code_mode=code_mode)
         return tf
 
     def active_tool_filter(self) -> ToolFilter:
@@ -295,10 +300,19 @@ class CheckMCP(FastMCP):
         tf = self.active_tool_filter()
         if self._tool_index is not None:
             if name in CODE_MODE_TOOLS and not tf.code_mode:
+                if not self._code_mode_available:
+                    how = (
+                        "this server cannot run programs (it has no "
+                        "CHECK_CODE_MICROVM_IMAGE). Use search_tools and run_tool."
+                    )
+                else:
+                    how = (
+                        "enable it with CHECK_CODE_MODE=1, the X-MCP-Code-Mode: 1 "
+                        "header, or the code_mode=1 query parameter."
+                    )
                 raise ToolError(
                     f"Tool '{name}' is not available in the current configuration: "
-                    "code mode is off. Enable it with CHECK_CODE_MODE=1, the "
-                    "X-MCP-Code-Mode: 1 header, or the code_mode=1 query parameter."
+                    f"code mode is off, and {how}"
                 )
             if name in CODE_MODE_TOOLS and not _code_mode_tool_allowed(tf, name):
                 raise ToolError(
@@ -760,8 +774,13 @@ def _create_server() -> CheckMCP:
     """Create and configure the MCP server from CHECK_TOOL_MODE and CHECK_CODE_MODE."""
     tool_mode = os.environ.get("CHECK_TOOL_MODE", "dynamic").lower()
     instructions = SERVER_INSTRUCTIONS
-    env_filter = ToolFilter.from_env()
-    if tool_mode != "all" and env_filter.code_mode and code_mode_available():
+    # Code mode is on by default where programs can run, and a request can
+    # still switch it off, so the code-mode section says when it applies.
+    if (
+        tool_mode != "all"
+        and ToolFilter.from_env().code_mode is not False
+        and code_mode_available()
+    ):
         instructions += CODE_MODE_INSTRUCTIONS
     server = CheckMCP("Check Payroll API", instructions=instructions, lifespan=lifespan)
     store = _code_state_store_from_env()
@@ -784,9 +803,10 @@ def main():
         print("Error: CHECK_API_KEY environment variable is required", file=sys.stderr)
         sys.exit(1)
     tool_mode = os.environ.get("CHECK_TOOL_MODE", "dynamic").lower()
+    env_code_mode = ToolFilter.from_env().code_mode
     if tool_mode == "all":
         print("Running in all-tools mode (legacy)", file=sys.stderr)
-        if mcp._static_filter.code_mode:
+        if env_code_mode:
             print(
                 "CHECK_CODE_MODE is ignored in all-tools mode (run_code needs "
                 "CHECK_TOOL_MODE=dynamic)",
@@ -794,15 +814,16 @@ def main():
             )
     elif mcp._static_filter.code_mode:
         print(
-            "Running in code mode (get_stubs + run_code)",
-            file=sys.stderr,
-        )
-    elif ToolFilter.from_env().code_mode:
-        print(
-            "CHECK_CODE_MODE is ignored: code mode needs CHECK_CODE_MICROVM_IMAGE",
+            "Running in code mode (get_stubs + run_code); requests can opt out "
+            "with X-MCP-Code-Mode: 0",
             file=sys.stderr,
         )
     else:
+        if env_code_mode and not code_mode_available():
+            print(
+                "CHECK_CODE_MODE is ignored: code mode needs CHECK_CODE_MICROVM_IMAGE",
+                file=sys.stderr,
+            )
         print(
             "Running in dynamic tool mode (3 meta-tools)",
             file=sys.stderr,
