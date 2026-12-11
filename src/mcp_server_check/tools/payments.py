@@ -137,6 +137,24 @@ async def list_payment_attempts(
     )
 
 
+async def get_payment_attempt(ctx: Ctx, payment_attempt_id: str) -> dict:
+    """Get one payment attempt by its ID (pya_...).
+
+    Use this when someone hands you a pya_ ID, for example a wire they say
+    they sent: the attempt's status answers whether the money arrived
+    ("pending" or "processing" means Check is still waiting, "paid" means
+    received, "failed" carries failure_code). For a wire, wire_details gives
+    the account and the exact amount Check expects.
+
+    The attempt does not name its payment or payroll, and its created_at is
+    when Check opened it (for a wire, at approval), not when money arrived.
+
+    Args:
+        payment_attempt_id: The Check payment attempt ID (e.g. "pya_xxxxx").
+    """
+    return await check_api_get(ctx, api_path("payment_attempts", payment_attempt_id))
+
+
 async def retry_payment(
     ctx: Ctx,
     payment_id: str,
@@ -254,6 +272,7 @@ def register(mcp: FastMCP, *, read_only: bool = False) -> None:
     add_annotated_tool(mcp, list_payments)
     add_annotated_tool(mcp, get_payment)
     add_annotated_tool(mcp, list_payment_attempts)
+    add_annotated_tool(mcp, get_payment_attempt)
     if not read_only:
         add_annotated_tool(mcp, retry_payment)
         add_annotated_tool(mcp, refund_payment)
