@@ -171,6 +171,20 @@ def _parse_bool(value: str | None) -> bool:
     return (value or "").lower() in ("1", "true", "yes")
 
 
+def _parse_switch(value: str | None) -> bool | None:
+    """Parse a string as an on/off switch, or None when it is not set.
+
+    Unlike a flag, a switch can be turned off explicitly, so a request can
+    override a server default in either direction.
+    """
+    value = (value or "").strip().lower()
+    if value in ("1", "true", "yes", "on"):
+        return True
+    if value in ("0", "false", "no", "off"):
+        return False
+    return None
+
+
 @dataclass(frozen=True)
 class Allowlist:
     """One configuration source's tools and toolsets allowlist."""
@@ -206,9 +220,10 @@ class ToolFilter:
     must pass each of them as well as this filter's own tools/toolsets, so
     one source's tools cannot override another source's toolsets.
 
-    code_mode is not a visibility rule for Check tools: it exposes the
-    run_code and get_stubs meta-tools in dynamic mode. Like preview_toolsets
-    it is an opt-in, so a request header can turn it on.
+    code_mode is not a visibility rule for Check tools: it swaps dynamic
+    mode's meta-tools for run_code and get_stubs. None means unset, and the
+    server turns code mode on whenever it can run programs. A request's
+    explicit value overrides the server's, in either direction.
     """
 
     toolsets: frozenset[str] | None = None
@@ -218,7 +233,7 @@ class ToolFilter:
     exclude_money_movement: bool = False
     exclude_destructive: bool = False
     preview_toolsets: frozenset[str] = frozenset()
-    code_mode: bool = False
+    code_mode: bool | None = None
     allowlists: tuple[Allowlist, ...] = ()
 
     def __post_init__(self) -> None:
@@ -295,10 +310,12 @@ class ToolFilter:
         filter's own tools and toolsets are None, so they do not describe
         the effective limit; ask is_tool_allowed or is_toolset_allowed.
 
-        preview_toolsets and code_mode are the exceptions: they are opt-ins,
-        so either side can enable them. A server that must keep a preview
-        toolset hidden can still do so with toolsets or exclude_tools, and one
-        that must keep code mode off can exclude run_code and get_stubs.
+        preview_toolsets and code_mode are the exceptions. preview_toolsets
+        is an opt-in, so either side can enable one; a server that must keep
+        a preview toolset hidden can still do so with toolsets or
+        exclude_tools. code_mode takes other's value when other sets one, so
+        a request can opt in or out; a server that must keep code mode off
+        can exclude run_code and get_stubs.
         """
         return ToolFilter(
             allowlists=self._all_allowlists() + other._all_allowlists(),
@@ -308,7 +325,7 @@ class ToolFilter:
             or other.exclude_money_movement,
             exclude_destructive=self.exclude_destructive or other.exclude_destructive,
             preview_toolsets=self.preview_toolsets | other.preview_toolsets,
-            code_mode=self.code_mode or other.code_mode,
+            code_mode=self.code_mode if other.code_mode is None else other.code_mode,
         )
 
     @classmethod
@@ -328,7 +345,7 @@ class ToolFilter:
             ),
             preview_toolsets=_parse_comma_set(os.environ.get("CHECK_PREVIEW_TOOLSETS"))
             or frozenset(),
-            code_mode=_parse_bool(os.environ.get("CHECK_CODE_MODE")),
+            code_mode=_parse_switch(os.environ.get("CHECK_CODE_MODE")),
         )
 
     @classmethod
@@ -350,7 +367,7 @@ class ToolFilter:
             exclude_destructive=_parse_bool(get("x-mcp-exclude-destructive")),
             preview_toolsets=_parse_comma_set(get("x-mcp-preview-toolsets"))
             or frozenset(),
-            code_mode=_parse_bool(get("x-mcp-code-mode")),
+            code_mode=_parse_switch(get("x-mcp-code-mode")),
         )
 
     @classmethod
@@ -370,5 +387,5 @@ class ToolFilter:
         return cls(
             read_only=_parse_bool(get("read_only")),
             preview_toolsets=_parse_comma_set(get("preview_toolsets")) or frozenset(),
-            code_mode=_parse_bool(get("code_mode")),
+            code_mode=_parse_switch(get("code_mode")),
         )

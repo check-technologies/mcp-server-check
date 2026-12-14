@@ -13,27 +13,30 @@ when a session starts. Run all commands through `uv run` (they execute inside `.
 
 ### Lint / test / build (see `.github/workflows/ci.yml`)
 - Lint: `uv run ruff check src/ tests/` and `uv run ruff format --check src/ tests/`
-- Tests: `uv run pytest tests/` — 465 tests. Tests need **no** API key or network; HTTP is
+- Tests: `uv run pytest tests/` — about 1,200 tests. Tests need **no** API key or network; HTTP is
   mocked with `respx`.
 - Optional git hooks mirroring CI lint: `uv run pre-commit install` (config in `.pre-commit-config.yaml`).
 
 ### Running the services
 - MCP server: `uv run mcp-server-check`. **Requires `CHECK_API_KEY`** (exits with an error
-  otherwise). Defaults to stdio transport and "dynamic" tool mode (exposes 3 meta-tools:
-  `search_tools`, `list_toolsets`, `run_tool`). Env knobs: `CHECK_TOOL_MODE=all` (legacy
-  all-tools), `CHECK_CODE_MODE=1` (replaces the 3 meta-tools with `get_stubs` and `run_code` for every
-  request; `run_code` runs each program in CPython in a Lambda MicroVM, so code mode only
-  turns on when `CHECK_CODE_MICROVM_IMAGE` names an image, and needs `uv sync --extra code`;
-  the `x-mcp-code-mode` header or `code_mode` query parameter adds the same two tools per
-  request; budgets via `CHECK_CODE_TIMEOUT_SECS`, `CHECK_CODE_MAX_CALLS`,
-  `CHECK_CODE_CONCURRENCY`, `CHECK_CODE_MAX_RETRIES`; tests run programs in a local runner,
-  the `local_microvm` fixture in `tests/conftest.py`), `CHECK_TRANSPORT`, `CHECK_ENV` / `CHECK_API_BASE_URL`, `CHECK_READ_ONLY`,
+  otherwise). Defaults to stdio transport. Code mode (`get_stubs` and `run_code`) is the
+  default wherever `CHECK_CODE_MICROVM_IMAGE` names an image, since `run_code` runs each
+  program in CPython in a Lambda MicroVM (needs `uv sync --extra code`). Without an image,
+  as on any local run, the server falls back to dynamic mode (3 meta-tools: `search_tools`,
+  `list_toolsets`, `run_tool`). Env knobs: `CHECK_TOOL_MODE=all` (legacy all-tools),
+  `CHECK_CODE_MODE=0` (serve dynamic mode even with an image; the `x-mcp-code-mode` header or
+  `code_mode` query parameter switches it either way per request); budgets via
+  `CHECK_CODE_TIMEOUT_SECS`, `CHECK_CODE_MAX_CALLS`, `CHECK_CODE_CONCURRENCY`,
+  `CHECK_CODE_MAX_RETRIES`, `CHECK_CODE_MAX_PROGRAMS`; tests run programs in a local runner,
+  the `local_microvm` fixture in `tests/conftest.py`, which sets an image, so a test that
+  wants dynamic mode there sets `CHECK_CODE_MODE=0`), `CHECK_TRANSPORT`, `CHECK_API_BASE_URL`, `CHECK_READ_ONLY`,
   `CHECK_TOOLSETS`, `CHECK_TOOLS`, `CHECK_EXCLUDE_TOOLS`, `CHECK_EXCLUDE_MONEY_MOVEMENT`,
   `CHECK_EXCLUDE_DESTRUCTIVE`, `CHECK_PREVIEW_TOOLSETS`.
 - Preview toolsets are hidden unless opted into via
   `CHECK_PREVIEW_TOOLSETS`, the `x-mcp-preview-toolsets` header, the `preview_toolsets`
   query parameter, or the CLI's `--preview-toolsets`.
-- CLI: `uv run check ...` (see `CLI.md`). `check --help`, `check --version`, and
+- CLI: `uv run check ...` (see `CLI.md`). The CLI picks its environment with `--env` or
+  `CHECK_ENV`; the MCP server ignores `CHECK_ENV`. `check --help`, `check --version`, and
   `check init <target>` work without a key; any command that hits the API needs `CHECK_API_KEY`
   (passed via `--api-key` or env). Defaults to the **sandbox** environment.
 
