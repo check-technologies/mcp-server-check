@@ -111,6 +111,13 @@ async def get_payroll(ctx: Ctx, payroll_id: str, include_items: bool = False) ->
     ``include_items=true`` here (every item comes back in one response, which
     can be very large for a big payroll).
 
+    A payroll's status does not say whether its funding wire arrived. A
+    wire-funded payroll moves to "processing" on its own schedule and can sit
+    there while Check is still waiting for the money. To tell whether a wire
+    was received, read the attempt on the payroll's company_cash_requirement
+    payment (list_payments with payroll and type): "pending" or "processing"
+    means not yet, "paid" means received.
+
     Args:
         payroll_id: The Check payroll ID (e.g. "pay_xxxxx").
         include_items: Return payroll items and contractor payments inline
