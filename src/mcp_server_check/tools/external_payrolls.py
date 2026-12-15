@@ -169,7 +169,9 @@ async def update_external_payroll(
         payroll_id: The Check external payroll ID.
         period_start: Pay period start date (YYYY-MM-DD).
         period_end: Pay period end date (YYYY-MM-DD).
-        payday: Payday date (YYYY-MM-DD).
+        payday: Payday date (YYYY-MM-DD). For third_party_sick_pay payrolls,
+            any past payday is allowed, including on or after the company's
+            start_date (get_company).
         pay_frequency: Frequency at which the external payroll was paid.
         items: List of external payroll item dicts (see create_external_payroll).
         contractor_payments: List of contractor payment dicts (see create_external_payroll).
