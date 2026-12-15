@@ -18,6 +18,7 @@ from mcp_server_check.helpers import (
     check_api_list,
     check_api_patch,
     check_api_post,
+    payroll_write_params,
     shape_payroll,
     shape_payroll_page,
 )
@@ -184,10 +185,12 @@ async def create_payroll(
         items: List of payroll item dicts. Each requires "employee" and may include
             "payment_method", "earnings" (list), "reimbursements" (list),
             "benefit_overrides" (list), "post_tax_deduction_overrides" (list),
-            "pto_balance_hours", "sick_balance_hours", "metadata".
+            "pto_balance_hours", "sick_balance_hours", "metadata". When set, the
+            tool sends ?include_items=true so Check API writes them.
         contractor_payments: List of contractor payment dicts. Each requires "contractor"
             and may include "payment_method", "amount", "reimbursement_amount",
-            "workplace", "paper_check_number".
+            "workplace", "paper_check_number". When set, the tool sends
+            ?include_contractor_payments=true so Check API writes them.
         metadata: Arbitrary key-value object stored on the payroll.
         bank_account: ID of the bank account to fund the payroll.
         simulation_mode: Sandbox only. "automatic" (the default) lets the sandbox
@@ -227,6 +230,7 @@ async def create_payroll(
             simulation_mode=simulation_mode,
         ),
         headers={"X-Idempotency-Key": idempotency_key} if idempotency_key else None,
+        params=payroll_write_params(items, contractor_payments),
     )
     return shape_payroll(result)
 
@@ -279,8 +283,11 @@ async def update_payroll(
             (bool), apply_post_tax_deductions (bool). All three are required whenever
             the dict is passed; Check API rejects a partial one. Omit the dict to take
             the defaults, all false.
-        items: List of payroll item dicts (see create_payroll for shape).
-        contractor_payments: List of contractor payment dicts (see create_payroll for shape).
+        items: List of payroll item dicts (see create_payroll for shape). When
+            set, the tool sends ?include_items=true so Check API writes them.
+        contractor_payments: List of contractor payment dicts (see create_payroll
+            for shape). When set, the tool sends ?include_contractor_payments=true
+            so Check API writes them.
         metadata: Arbitrary key-value object stored on the payroll.
         bank_account: ID of the bank account to fund the payroll.
         correction: Check correction ID (e.g. "cor_xxxxx"). On update, send only to
@@ -312,6 +319,7 @@ async def update_payroll(
             correction=correction,
             simulation_mode=simulation_mode,
         ),
+        params=payroll_write_params(items, contractor_payments),
     )
     return shape_payroll(result)
 

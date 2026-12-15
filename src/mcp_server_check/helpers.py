@@ -300,6 +300,23 @@ def shape_payroll(payroll: dict, *, include_items: bool = False) -> dict:
     return shaped
 
 
+def payroll_write_params(
+    items: list | None, contractor_payments: list | None
+) -> dict | None:
+    """Query params a payroll POST or PATCH needs to write inline lists.
+
+    On API version 2025-01-01 and later, Check API drops ``items`` from a
+    payroll write unless the request carries ``include_items=true``, and
+    ``contractor_payments`` unless it carries
+    ``include_contractor_payments=true``. Earlier versions write both either
+    way and ignore the params.
+    """
+    return build_params(
+        include_items=True if items is not None else None,
+        include_contractor_payments=True if contractor_payments is not None else None,
+    )
+
+
 def shape_payroll_page(page: dict, *, include_items: bool = False) -> dict:
     """Apply :func:`shape_payroll` to every record of a payroll list page.
 
@@ -665,10 +682,11 @@ async def check_api_patch(
     path: ApiPath,
     data: dict | list,
     headers: dict[str, str] | None = None,
+    params: dict | None = None,
 ) -> dict:
     """Make a PATCH request to the Check API."""
     return await _check_api_request(
-        ctx, "PATCH", path, data=data, extra_headers=headers
+        ctx, "PATCH", path, params=params, data=data, extra_headers=headers
     )
 
 

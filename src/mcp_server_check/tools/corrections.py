@@ -17,6 +17,7 @@ from mcp_server_check.helpers import (
     check_api_list,
     check_api_patch,
     check_api_post,
+    payroll_write_params,
     shape_payroll,
 )
 from mcp_server_check.types import VoidSubset
@@ -264,12 +265,7 @@ async def add_payroll_to_correction(
             metadata=metadata,
         ),
         headers={"X-Idempotency-Key": idempotency_key} if idempotency_key else None,
-        params=build_params(
-            include_items=True if items is not None else None,
-            include_contractor_payments=(
-                True if contractor_payments is not None else None
-            ),
-        ),
+        params=payroll_write_params(items, contractor_payments),
     )
     return shape_payroll(result)
 
