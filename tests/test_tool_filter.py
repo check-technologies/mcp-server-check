@@ -681,7 +681,8 @@ class TestMerge:
     @pytest.mark.parametrize("server_field", sorted(SERVER_FIELDS))
     def test_merge_allows_only_what_both_sides_allow(self, server_field, client_field):
         """For every pairing of fields, the merge allows a tool only when both
-        sides do. The opt-ins are a union, so each side is judged with them."""
+        sides do. Preview opt-ins are a union, so each side is judged with
+        them; code_mode takes the client's value when it sets one."""
         server = ToolFilter(**{server_field: SERVER_FIELDS[server_field]})
         client = ToolFilter(**{client_field: CLIENT_FIELDS[client_field]})
         merged = server.merge(client)
@@ -689,7 +690,9 @@ class TestMerge:
         assert merged.preview_toolsets == (
             server.preview_toolsets | client.preview_toolsets
         )
-        assert merged.code_mode == (server.code_mode or client.code_mode)
+        assert merged.code_mode == (
+            server.code_mode if client.code_mode is None else client.code_mode
+        )
 
         server = replace(server, preview_toolsets=merged.preview_toolsets)
         client = replace(client, preview_toolsets=merged.preview_toolsets)

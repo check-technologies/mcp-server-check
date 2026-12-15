@@ -106,6 +106,14 @@ async def get_payment(ctx: Ctx, payment_id: str) -> dict:
     retry, not just the final status, when the user asks whether a payment
     bounced or what happened to it.
 
+    No field says when money arrived. An attempt's created_at is when Check
+    opened it: for a wire-funded payroll that is approval, while Check is
+    still waiting for the wire, so it is not the time the wire was received.
+    A "paid" attempt means the money has arrived by now, not when. Do not
+    state a receipt time, or a deposit time worked out from wire cutoffs,
+    from these fields; say the wire is received, that the record has no
+    arrival time, and ask the user when it landed on their side.
+
     Args:
         payment_id: The Check payment ID.
     """
@@ -125,6 +133,11 @@ async def list_payment_attempts(
     followed by a paid one was returned and successfully retried; a payment
     with only a failed attempt is still unfunded.
 
+    An attempt's created_at is when Check opened the attempt, not when money
+    moved. A wire attempt is created at payroll approval and turns "paid"
+    when the wire is received, which can be days later; the API exposes no
+    time for that. Never report created_at as the time a wire arrived.
+
     Args:
         payment: The Check payment ID.
         limit: Maximum number of results to return.
@@ -135,6 +148,24 @@ async def list_payment_attempts(
         api_path("payment_attempts"),
         params=build_params(payment=payment, limit=limit, cursor=cursor),
     )
+
+
+async def get_payment_attempt(ctx: Ctx, payment_attempt_id: str) -> dict:
+    """Get one payment attempt by its ID (pya_...).
+
+    Use this when someone hands you a pya_ ID, for example a wire they say
+    they sent: the attempt's status answers whether the money arrived
+    ("pending" or "processing" means Check is still waiting, "paid" means
+    received, "failed" carries failure_code). For a wire, wire_details gives
+    the account and the exact amount Check expects.
+
+    The attempt does not name its payment or payroll, and its created_at is
+    when Check opened it (for a wire, at approval), not when money arrived.
+
+    Args:
+        payment_attempt_id: The Check payment attempt ID (e.g. "pya_xxxxx").
+    """
+    return await check_api_get(ctx, api_path("payment_attempts", payment_attempt_id))
 
 
 async def retry_payment(
@@ -254,6 +285,7 @@ def register(mcp: FastMCP, *, read_only: bool = False) -> None:
     add_annotated_tool(mcp, list_payments)
     add_annotated_tool(mcp, get_payment)
     add_annotated_tool(mcp, list_payment_attempts)
+    add_annotated_tool(mcp, get_payment_attempt)
     if not read_only:
         add_annotated_tool(mcp, retry_payment)
         add_annotated_tool(mcp, refund_payment)

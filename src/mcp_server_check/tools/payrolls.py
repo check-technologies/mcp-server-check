@@ -34,7 +34,12 @@ async def list_payrolls(
     limit: int | None = None,
     ids: list[str] | None = None,
     cursor: str | None = None,
-    type: list[Literal["regular", "off_cycle", "amendment", "balancing"]] | None = None,
+    type: list[
+        Literal[
+            "regular", "off_cycle", "amendment", "balancing", "third_party_sick_pay"
+        ]
+    ]
+    | None = None,
     status: Literal[
         "draft", "pending", "processing", "paid", "partially_paid", "failed"
     ]
@@ -55,8 +60,8 @@ async def list_payrolls(
         limit: Maximum number of results to return (default 25, max 25; a larger value still returns 25).
         ids: Filter to specific payroll IDs.
         cursor: Pagination cursor from a previous response.
-        type: Filter by payroll type(s) — "regular", "off_cycle", "amendment", or
-            "balancing". Multiple values are OR'd.
+        type: Filter by payroll type(s) — "regular", "off_cycle", "amendment",
+            "balancing", or "third_party_sick_pay". Multiple values are OR'd.
         status: Filter by payroll status — "draft", "pending", "processing", "paid", "partially_paid", or "failed".
         is_void: Filter to void payrolls (true) or non-void payrolls (false).
         managed: Filter by managed status.
@@ -105,6 +110,13 @@ async def get_payroll(ctx: Ctx, payroll_id: str, include_items: bool = False) ->
     ``list_payroll_items(payroll=...)``, call ``get_payroll_details``, or pass
     ``include_items=true`` here (every item comes back in one response, which
     can be very large for a big payroll).
+
+    A payroll's status does not say whether its funding wire arrived. A
+    wire-funded payroll moves to "processing" on its own schedule and can sit
+    there while Check is still waiting for the money. To tell whether a wire
+    was received, read the attempt on the payroll's company_cash_requirement
+    payment (list_payments with payroll and type): "pending" or "processing"
+    means not yet, "paid" means received.
 
     Args:
         payroll_id: The Check payroll ID (e.g. "pay_xxxxx").

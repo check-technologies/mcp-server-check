@@ -28,6 +28,17 @@ BASE_URL = "https://sandbox.checkhq.com"
 
 
 @pytest.mark.anyio
+async def test_list_payrolls_filters_third_party_sick_pay(mock_api, ctx):
+    route = mock_api.get("/payrolls").mock(
+        return_value=httpx.Response(
+            200, json={"next": None, "previous": None, "results": []}
+        )
+    )
+    await list_payrolls(ctx, company="com_123", type=["third_party_sick_pay"])
+    assert route.calls.last.request.url.params["type"] == "third_party_sick_pay"
+
+
+@pytest.mark.anyio
 async def test_list_payrolls_with_filters(mock_api, ctx):
     mock_api.get("/payrolls").mock(
         return_value=httpx.Response(

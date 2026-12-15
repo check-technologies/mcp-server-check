@@ -285,23 +285,18 @@ async def add_external_payroll(
         "weekly", "biweekly", "semimonthly", "monthly", "quarterly", "annually"
     ]
     | None = None,
-    type: Literal["regular", "third_party_sick_pay"] | None = None,
     items: list[dict] | None = None,
     contractor_payments: list[dict] | None = None,
+    type: Literal["regular", "third_party_sick_pay"] | None = None,
     idempotency_key: str | None = None,
 ) -> dict:
     """Add a new external payroll to a draft correction.
 
-    For a regular external payroll (the default type), use this tool when the
-    payday is before today and strictly before the company's start_date
-    (get_company returns it as start_date). For a payday on or after the
-    company's start_date on a regular external payroll, use
-    add_payroll_to_correction instead.
-
-    For third_party_sick_pay, sick pay an insurer paid never runs through Check,
-    so the payday may be any past date, including on or after the company's
-    start_date. Pass type="third_party_sick_pay" and only third-party sick pay
-    earnings on the items.
+    Use this tool when the payday is before today and strictly before the
+    company's start_date (get_company returns it as start_date). For a payday on
+    or after the company's start_date, use add_payroll_to_correction instead.
+    Third-party sick pay (type "third_party_sick_pay") is the exception: it can
+    have any payday before today in the correction's tax year.
 
     Creates a draft external payroll attached to the correction. The company
     must have run a managed payroll. Payday must also be within the correction's
@@ -313,13 +308,10 @@ async def add_external_payroll(
         company: The Check company ID. Must match the correction's company.
         period_start: Pay period start date (YYYY-MM-DD).
         period_end: Pay period end date (YYYY-MM-DD).
-        payday: Payday date (YYYY-MM-DD). Must be before today and in the
-            correction's tax year. For regular payrolls, must also be strictly
-            before the company's start_date. For third_party_sick_pay, any past
-            payday is allowed, including on or after start_date.
+        payday: Payday date (YYYY-MM-DD). Must be before today, in the
+            correction's tax year, and, unless type is "third_party_sick_pay",
+            strictly before the company's start_date.
         pay_frequency: Frequency at which the external payroll was paid.
-        type: The payroll's type. Defaults to regular. Use third_party_sick_pay
-            for sick pay paid by an insurance carrier, not the employer.
         items: List of external payroll item dicts. Each may include "employee",
             "earnings" (list), "reimbursements" (list), "taxes" (list of dicts
             with "tax" and "amount"; optionally "taxable_wages" and
@@ -328,6 +320,16 @@ async def add_external_payroll(
             "post_tax_deductions" (list).
         contractor_payments: List of contractor payment dicts. Each may include
             "contractor", "amount", "reimbursement_amount".
+        type: "regular" (the default), or "third_party_sick_pay" for sick pay
+            paid by an insurance carrier, not the employer or its agent. Sick
+            pay the employer or its agent paid goes on a regular payroll.
+            A third_party_sick_pay payroll takes only earnings of type
+            taxable_short_term_disability, non_taxable_short_term_disability,
+            or long_term_disability, and no reimbursements, benefits,
+            post-tax deductions, or contractor payments. Enter the taxes the
+            insurer withheld and the employer's taxes in "taxes"; Check
+            collects only the employer's. Not enabled for every account yet;
+            until it is, the API rejects the type.
         idempotency_key: Sent as the X-Idempotency-Key header to make retries safe.
 
     The response omits the inlined items and contractor payments (see
@@ -345,9 +347,9 @@ async def add_external_payroll(
                 "payday": payday,
             },
             pay_frequency=pay_frequency,
-            type=type,
             items=items,
             contractor_payments=contractor_payments,
+            type=type,
         ),
         headers={"X-Idempotency-Key": idempotency_key} if idempotency_key else None,
     )

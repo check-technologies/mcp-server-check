@@ -4,9 +4,16 @@
 
 > **Terms of Service** — By using this MCP server to access the Check API, you agree to the [MCP Usage Terms](TERMS_OF_SERVICE.md), which are in addition to your existing agreement with Check.
 
-An [MCP](https://modelcontextprotocol.io/) server that wraps the [Check Payroll API](https://docs.checkhq.com/), providing 309 tools for managing companies, employees, contractors, payrolls, tax configuration, embedded components, and more.
+An [MCP](https://modelcontextprotocol.io/) server that wraps the [Check Payroll API](https://docs.checkhq.com/), providing 301 tools for managing companies, employees, contractors, payrolls, tax configuration, embedded components, and more.
 
 ## Quickstart
+
+There are two ways to use the server:
+
+- **Hosted.** Check runs the server for you, with [code mode](#code-mode) on. Add `https://mcp.sandbox.checkhq.com/check/mcp` (sandbox) or `https://mcp.checkhq.com/check/mcp` (production) to your MCP client as a remote server. See the [hosted setup guide](https://docs.checkhq.com/docs/hosted-remote) for each client.
+- **Local.** Run it yourself over stdio. A local install has no sandbox to run programs in, so it serves [dynamic mode](#dynamic-mode) instead of code mode.
+
+To run it locally:
 
 ```bash
 git clone https://github.com/check-technologies/mcp-server-check.git
@@ -21,15 +28,14 @@ CHECK_API_KEY=your-key uv run mcp-server-check
 |---|---|---|---|
 | `CHECK_API_KEY` | Yes | — | Your Check API key (Bearer token) |
 | `CHECK_API_BASE_URL` | No | `https://sandbox.checkhq.com` | API base URL |
-| `CHECK_TOOL_MODE` | No | `dynamic` | Tool mode: `dynamic` (3 meta-tools) or `all` (all tools individually) |
-| `CHECK_CODE_MODE` | No | — | Set to `1`, `true`, or `yes` to replace dynamic mode's three meta-tools with `get_stubs` and `run_code` (see [Code Mode](#code-mode-experimental)); a remote client can opt in per request with the `X-MCP-Code-Mode` header instead |
+| `CHECK_TOOL_MODE` | No | `dynamic` | Tool mode: `dynamic` (meta-tools: [code mode](#code-mode) where available, otherwise [dynamic mode](#dynamic-mode)) or `all` (all tools individually, legacy) |
+| `CHECK_CODE_MICROVM_IMAGE` | No | — | MicroVM image that `run_code` programs run in. Code mode exists only when this is set; see [Code Mode](#code-mode) |
+| `CHECK_CODE_MODE` | No | on when `CHECK_CODE_MICROVM_IMAGE` is set | Set to `0`, `false`, or `no` to serve dynamic mode instead of code mode. A remote client can switch it per request with the `X-MCP-Code-Mode` header |
 | `CHECK_CODE_TIMEOUT_SECS` | No | `60` | Code mode: wall-clock budget for one `run_code` program |
 | `CHECK_CODE_MAX_CALLS` | No | `200` | Code mode: most tool calls one program may make |
 | `CHECK_CODE_CONCURRENCY` | No | `8` | Code mode: most tool calls one program runs at once |
 | `CHECK_CODE_MAX_RETRIES` | No | `8` | Code mode: retries of a throttled (HTTP 429) call, or of a read whose connection dropped, before the program sees the error |
 | `CHECK_CODE_MAX_PROGRAMS` | No | `4` | Code mode: most programs (each in its own sandbox) one server runs at once; more wait their turn |
-| `CHECK_CODE_STATE` | No | — | Code mode: set to `memory` to let programs keep values for later programs with `check.save` / `check.load`, held in this process. For one client (stdio or a single local process); a multi-process deployment passes a shared store to `setup_tools(code_state_store=...)` instead. Over HTTP, values are scoped to the request's credential and its `X-MCP-Conversation-Id` header |
-| `CHECK_CODE_STATE_TTL_SECS` | No | `21600` | Code mode: how long a saved value lives. `CHECK_CODE_STATE_MAX_VALUE_BYTES` (256 KiB), `CHECK_CODE_STATE_MAX_TOTAL_BYTES` (2 MiB per conversation) and `CHECK_CODE_STATE_MAX_KEYS` (50) cap the rest |
 | `CHECK_TOOLSETS` | No | — | Comma-separated list of toolsets to enable (e.g. `companies,employees`) |
 | `CHECK_TOOLS` | No | — | Comma-separated allowlist of individual tool names |
 | `CHECK_EXCLUDE_TOOLS` | No | — | Comma-separated list of tool names to hide |
@@ -39,7 +45,7 @@ CHECK_API_KEY=your-key uv run mcp-server-check
 | `CHECK_PREVIEW_TOOLSETS` | No | — | Comma-separated list of [preview toolsets](#preview-toolsets) to enable |
 | `CHECK_TRANSPORT` | No | `stdio` | Transport protocol: `stdio`, `sse`, or `streamable-http` |
 | `CHECK_MAX_RESPONSE_BYTES` | No | `6000000` | Largest tool result to return; a bigger one becomes a tool error listing ways to narrow it. `0` disables the check |
-| `CHECK_MAX_RESULT_CHARS` | No | `50000` | Most characters of a tool result to hand the model. A longer list result keeps the records that fit, with `results_omitted` and a hint to page; any other longer result becomes a tool error listing ways to narrow it. A run_code result's call log counts toward it and is cut to fit. `0` disables the budget |
+| `CHECK_MAX_RESULT_CHARS` | No | `50000` | Most characters of a tool result to hand the model. A longer list result keeps the records that fit, with `results_omitted` and a hint to page, and its `result_count` is the number of records kept; any other longer result becomes a tool error listing ways to narrow it. A run_code result's call log counts toward it and is cut to fit. `0` disables the budget. A remote client whose results a program reads, not a model, can opt out per request with the `X-MCP-Result-Budget: 0` header |
 
 ### Sandbox vs Production
 
@@ -65,6 +71,7 @@ The server supports fine-grained tool filtering, configurable via environment va
 | Exclude destructive | `CHECK_EXCLUDE_DESTRUCTIVE` | `X-MCP-Exclude-Destructive` |
 | Preview toolsets | `CHECK_PREVIEW_TOOLSETS` | `X-MCP-Preview-Toolsets` (or the `preview_toolsets` query parameter) |
 | Code mode | `CHECK_CODE_MODE` | `X-MCP-Code-Mode` (or the `code_mode` query parameter) |
+| Result budget | `CHECK_MAX_RESULT_CHARS` | `X-MCP-Result-Budget: 0` (opts the request out) |
 
 **Filtering precedence:** `exclude_tools` > category exclusions (money movement, destructive) > `preview_toolsets` > `read_only` > `tools` > `toolsets`. Exclude always wins; category exclusions apply even to tools named in the `tools` allowlist; a preview toolset stays hidden until it is opted into, even if `tools` or `toolsets` names it; if `tools` is set it acts as an allowlist independent of toolsets.
 
@@ -147,43 +154,43 @@ X-MCP-Exclude-Money-Movement: true
 X-MCP-Exclude-Destructive: true
 ```
 
-Header and query-parameter settings are merged with the environment settings, taking the most restrictive value for each. They can narrow what the environment configuration exposes but never widen it: a tool is listed and callable only when both the environment settings and the request allow it. If the server sets `CHECK_TOOLSETS=companies`, an `X-MCP-Tools` header cannot reach a tool outside `companies`; if it sets `CHECK_READ_ONLY=1` or a category exclusion, no header can turn it off. The precedence above applies within each side, so the server's `tools` and the client's `tools` each override only their own side's `toolsets`. Preview toolsets and [code mode](#code-mode-experimental) are the exceptions: either side can opt in.
+Header and query-parameter settings are merged with the environment settings, taking the most restrictive value for each. They can narrow what the environment configuration exposes but never widen it: a tool is listed and callable only when both the environment settings and the request allow it. If the server sets `CHECK_TOOLSETS=companies`, an `X-MCP-Tools` header cannot reach a tool outside `companies`; if it sets `CHECK_READ_ONLY=1` or a category exclusion, no header can turn it off. The precedence above applies within each side, so the server's `tools` and the client's `tools` each override only their own side's `toolsets`. Preview toolsets and [code mode](#code-mode) are the exceptions. Either side can opt into a preview toolset. For code mode, the request's value wins in either direction, so a client can opt in or out. The result budget is another: `X-MCP-Result-Budget: 0` opts a request out of `CHECK_MAX_RESULT_CHARS`, so list results arrive whole with their `next_cursor`. The budget protects the caller's own context window, so a caller that is a program can turn it off; `CHECK_MAX_RESPONSE_BYTES` still applies. Any other value keeps the budget.
 
-### Dynamic Tool Mode (Default)
+### Tool Modes
 
-By default, the server runs in dynamic mode (`CHECK_TOOL_MODE=dynamic`), exposing 3 meta-tools instead of all individual tools. This avoids sending every tool schema to the LLM upfront, saving significant context window space.
+The server never sends all of its tool schemas up front. It serves one of two small sets of meta-tools instead:
 
-- **`search_tools(query, toolset?, limit?)`** — Search for tools by keyword with synonym matching. Returns matching tools with their full parameter schemas.
-- **`list_toolsets()`** — List all available toolsets with descriptions and example tools.
-- **`run_tool(tool_name, arguments?)`** — Execute a tool by name with a dict of arguments.
+| Mode | Tools | When |
+|---|---|---|
+| [Code mode](#code-mode) | `get_stubs`, `run_code` | Default on a server with `CHECK_CODE_MICROVM_IMAGE`, such as the hosted Check MCP |
+| [Dynamic mode](#dynamic-mode) | `search_tools`, `list_toolsets`, `run_tool` | Default on a local install, or when code mode is switched off |
 
-The LLM workflow becomes: browse toolsets or search for relevant tools → review their parameter schemas → call `run_tool` with the correct arguments. All filtering (`CHECK_TOOLSETS`, `CHECK_READ_ONLY`, etc.) is applied at both the search and execution layers.
-
-Set `CHECK_TOOL_MODE=all` to expose all tools individually (legacy mode):
+Set `CHECK_TOOL_MODE=all` to expose every tool individually instead (legacy mode). Code mode has no effect in that mode.
 
 ```bash
 CHECK_TOOL_MODE=all CHECK_API_KEY=your-key uv run mcp-server-check
 ```
 
-### Code Mode (experimental)
+### Code Mode
 
 Code mode follows the pattern described by [Cloudflare](https://blog.cloudflare.com/code-mode/) and [Rippling](https://www.rippling.com/blog/building-mcp-server): instead of one tool call per API request, the model writes a short Python program that calls many tools and returns only the answer. Intermediate results never pass through the model's context.
 
-Each program runs in an isolated VM, so code mode is available only on a server configured to start one, such as the hosted Check MCP. On a local install, `CHECK_CODE_MODE`, the header, and the query parameter have no effect, and the server keeps the dynamic-mode tools.
+Each program runs in an isolated VM, so code mode is available only on a server configured to start one with `CHECK_CODE_MICROVM_IMAGE`. On such a server it is on by default. Set `CHECK_CODE_MODE=0` to serve dynamic mode instead. On a server without an image, `CHECK_CODE_MODE`, the header, and the query parameter have no effect.
 
-A dynamic-mode server can also switch it on per request, which lets a remote deployment roll it out client by client:
+A remote client can switch code mode for its own requests:
 
 ```
 # Remote: header
-X-MCP-Code-Mode: 1
+X-MCP-Code-Mode: 0    # opt out, and get the dynamic-mode tools
+X-MCP-Code-Mode: 1    # opt in, on a server that set CHECK_CODE_MODE=0
 
 # Remote: query parameter, for clients that can only be configured with a URL
-https://<server>/mcp?code_mode=1
+https://<server>/mcp?code_mode=0
 ```
 
-Without the header, a dynamic-mode server lists only the three meta-tools and refuses calls to `run_code` and `get_stubs`. With it, only `get_stubs` and `run_code` are listed and the three meta-tools are refused, so every API call goes through a program. To refuse the opt-in, set `CHECK_EXCLUDE_TOOLS=run_code,get_stubs` on the server. The code-mode server instructions are only sent when the server itself sets `CHECK_CODE_MODE`; a client enabling it by header relies on the tool descriptions. Code mode is part of dynamic mode, so it has no effect under `CHECK_TOOL_MODE=all`.
+With code mode on, only `get_stubs` and `run_code` are listed and the dynamic-mode tools are refused, so every API call goes through a program. With it off, only the dynamic-mode tools are listed and `run_code` and `get_stubs` are refused. To refuse code mode outright, set `CHECK_EXCLUDE_TOOLS=run_code,get_stubs` on the server. The server instructions carry a code-mode section whenever the server defaults to code mode, and it tells the model to ignore it when the dynamic-mode tools are listed.
 
-Code mode replaces the three dynamic-mode tools with two, so every API call goes through a program:
+The two code-mode tools:
 
 - **`get_stubs(query?, toolset?, tools?, full?)`** — With no arguments, the catalog: every toolset with its description and each tool's argument names (optional ones marked `name=`), write tools marked with `*`. With a keyword `query` or a `toolset`, typed Python signatures for the `check` module, one `async def` per tool with a one-line summary. With a list of `tools`, or `full=True`, each stub carries the tool's full docstring. The `check://stubs` resource is the compact stub file for every tool the request may see, so a client can hold it for a whole session and call `get_stubs(tools=[...])` only for the documentation of the tools it is about to use.
 - **`run_code(code, writes?)`** — Run a program. The `check` module is pre-imported and exposes every allowed tool as an async function; the program's last expression is returned along with anything it printed and a trace of every tool call it made (tool, arguments, status, duration). The `CHECK_MAX_RESULT_CHARS` budget applies to the program's result and logs only, not to the call trace; past 40 calls the trace drops each call's arguments and says so.
@@ -198,13 +205,7 @@ snapshots = await asyncio.gather(
 [e["id"] for e in snapshots if not e.get("bank_accounts")]
 ```
 
-How it works:
-
-1. **Stubs come from the tool functions.** `code_mode.render_stubs` introspects the same functions `run_tool` runs (signature, defaults, docstring) and renders a `.pyi`-style stub file for the `check` module. There is no second catalog to keep in sync; a new tool gets a stub automatically.
-2. **Each program gets a fresh sandbox.** `run_code` starts an isolated VM for the program, sends it the program and the names of the tools it may call, and terminates the VM when the program ends. The program runs in CPython with the standard library, and the `check` module inside the VM sends each call back to the server.
-3. **Calls proxy back to the host.** When the program awaits `check.list_employees(...)`, the host runs the tool through `ToolIndex.run`, so validation, the `ToolFilter`, and error conversion apply as they do for `run_tool`. MCP middleware runs once, around `run_code` itself, so failed reports inside a program don't get recovery `alternatives` or `hints`, and the server logs a failed program's call trace without its arguments, output, or source. Only the tool's result crosses back into the sandbox; the API key never does.
-4. **The result is the program's last expression** plus captured `print` output and a call trace (tool, arguments, status, duration). A failed API call raises `check.APIError` inside the sandbox: a `RuntimeError` whose message is the usual JSON error payload, with `status_code`, `type` (`not_found`, `permission_denied`, `validation_error`), `detail`, and `payload` as attributes so a program can branch on a 404 without parsing the message. Catch it around the one call that may fail, or gather with `return_exceptions=True`, to keep the rest of the program going; an uncaught error ends the program and returns the trace so far.
-5. **Every call is visible.** The trace comes back as its own content block, one line per call, and the server instructions tell the model to repeat it when reporting the result. While the program runs, each finished call is also sent as an MCP progress notification (`list_employees(company='com_x') ok 340ms`), which clients that request progress, such as Claude Code, show on the running tool. MCP has no per-call approval inside a program; that is what the `writes` declaration is for.
+For how programs run, see [docs/code-mode.md](docs/code-mode.md).
 
 Guardrails:
 
@@ -213,7 +214,19 @@ Guardrails:
 - Programs run in CPython with the standard library and no third-party packages. The program's last expression is the answer, serialized by the server, so programs rarely need `json` at all. A program that calls a tool missing from `check` gets a note saying whether the tool doesn't exist, is hidden by the server's configuration, or is a write it didn't declare.
 - Each program gets its own sandbox with a time budget, a call budget, and a concurrency cap on API calls, and the server runs at most `CHECK_CODE_MAX_PROGRAMS` of them at once (see the `CHECK_CODE_*` variables in the configuration table). When a program ends with calls still in flight (a timeout, or one call of a `gather` failing), the host cancels them and they show `"status": "pending"` in the trace; a pending write may already have landed. Throttled calls (HTTP 429) are retried by the host with the wait the API asks for, and one throttled call pauses every call of the program for that long, so a `gather` of a hundred calls drains at the rate the API allows instead of each call discovering the limit on its own. A read whose connection dropped is retried the same way; a write is not, since it may have landed. The trace records the retries.
 
+### Dynamic Mode
+
+Dynamic mode is what a local install serves, and what a code-mode server serves to a client that opts out. It exposes 3 meta-tools:
+
+- **`search_tools(query, toolset?, limit?)`** — Search for tools by keyword with synonym matching. Returns matching tools with their full parameter schemas.
+- **`list_toolsets()`** — List all available toolsets with descriptions and example tools.
+- **`run_tool(tool_name, arguments?)`** — Execute a tool by name with a dict of arguments.
+
+The LLM workflow becomes: browse toolsets or search for relevant tools → review their parameter schemas → call `run_tool` with the correct arguments. All filtering (`CHECK_TOOLSETS`, `CHECK_READ_ONLY`, etc.) is applied at both the search and execution layers.
+
 ## Usage with Claude Desktop
+
+These steps run the server locally, in dynamic mode. To use the hosted server, add its URL as a custom connector instead.
 
 Add to your `claude_desktop_config.json`:
 
@@ -237,17 +250,22 @@ Add to your `claude_desktop_config.json`:
 claude mcp add check -- uv run --directory /path/to/mcp-server-check mcp-server-check
 ```
 
-Then set the `CHECK_API_KEY` environment variable in your shell before running Claude Code.
+Then set the `CHECK_API_KEY` environment variable in your shell before running Claude Code. This runs the server locally, in dynamic mode. To use the hosted server in code mode, add it as a remote server instead:
+
+```bash
+claude mcp add --transport http check https://mcp.sandbox.checkhq.com/check/mcp
+```
 
 ## Available Tools
 
-309 tools organized across 21 categories. All list tools support `limit` and `cursor` parameters for cursor-based pagination — pass the `cursor` value from a previous response to fetch the next page.
+301 tools organized across 23 categories. All list tools support `limit` and `cursor` parameters for cursor-based pagination — pass the `cursor` value from a previous response to fetch the next page.
 
-### Companies (31 tools)
+### Companies (26 tools)
 
 | Tool | Method | Description |
 |---|---|---|
 | `list_companies` | GET | List companies with optional filters |
+| `search_companies` | GET | Search companies by name; hits are ids and names, so call `get_company` for a full record |
 | `get_company` | GET | Get details for a specific company |
 | `create_company` | POST | Create a new company |
 | `update_company` | PATCH | Update an existing company |
@@ -278,6 +296,7 @@ Then set the `CHECK_API_KEY` environment variable in your shell before running C
 | Tool | Method | Description |
 |---|---|---|
 | `list_employees` | GET | List employees with optional filters |
+| `search_employees` | GET | Search employees by name; hits are ids and names, so call `get_employee` for a full record |
 | `get_employee` | GET | Get details for a specific employee |
 | `create_employee` | POST | Create a new employee |
 | `update_employee` | PATCH | Update an existing employee |
@@ -292,7 +311,6 @@ Then set the `CHECK_API_KEY` environment variable in your shell before running C
 | `update_employee_company_defined_attributes` | PATCH | Update company-defined attributes |
 | `get_employee_reciprocity_elections` | GET | Get reciprocity elections |
 | `update_employee_reciprocity_elections` | PATCH | Update reciprocity elections |
-| `reveal_employee_ssn` | GET | Reveal employee SSN |
 | `authorize_employee_partner` | POST | Authorize a partner for an employee |
 
 ### Contractors (10 tools)
@@ -300,6 +318,7 @@ Then set the `CHECK_API_KEY` environment variable in your shell before running C
 | Tool | Method | Description |
 |---|---|---|
 | `list_contractors` | GET | List contractors with optional filters |
+| `search_contractors` | GET | Search contractors by name; hits are ids and names, so call `get_contractor` for a full record |
 | `get_contractor` | GET | Get details for a specific contractor |
 | `create_contractor` | POST | Create a new contractor |
 | `update_contractor` | PATCH | Update an existing contractor |
@@ -308,7 +327,6 @@ Then set the `CHECK_API_KEY` environment variable in your shell before running C
 | `get_contractor_payment_for_payroll` | GET | Get contractor payment for a payroll |
 | `list_contractor_forms` | GET | List forms for a contractor |
 | `submit_contractor_form` | POST | Submit a contractor form |
-| `reveal_contractor_ssn` | GET | Reveal contractor SSN/EIN |
 
 ### Workplaces (4 tools)
 
@@ -319,7 +337,7 @@ Then set the `CHECK_API_KEY` environment variable in your shell before running C
 | `create_workplace` | POST | Create a new workplace |
 | `update_workplace` | PATCH | Update an existing workplace |
 
-### Payrolls (19 tools)
+### Payrolls (20 tools)
 
 | Tool | Method | Description |
 |---|---|---|
@@ -453,7 +471,7 @@ Pay schedules, benefits, post-tax deductions, company benefits, earning rates, e
 | `get_net_pay_split` | GET | Get a specific net pay split |
 | `create_net_pay_split` | POST | Create a net pay split |
 
-### Bank Accounts (6 tools)
+### Bank Accounts (5 tools)
 
 | Tool | Method | Description |
 |---|---|---|
@@ -462,7 +480,6 @@ Pay schedules, benefits, post-tax deductions, company benefits, earning rates, e
 | `create_bank_account` | POST | Create a new bank account |
 | `update_bank_account` | PATCH | Update a bank account |
 | `delete_bank_account` | DELETE | Delete a bank account |
-| `reveal_bank_account_number` | GET | Reveal full account number |
 
 ### Documents (19 tools)
 
@@ -528,6 +545,7 @@ Asynchronous reporting. `create_report_run` returns a `run_` ID, `get_report_run
 | `list_payments` | GET | List payments |
 | `get_payment` | GET | Get a specific payment |
 | `list_payment_attempts` | GET | List payment attempts |
+| `get_payment_attempt` | GET | Get one payment attempt by its `pya_` ID |
 | `retry_payment` | POST | Retry a failed payment, to a new `bank_account` or by `payment_type` |
 | `refund_payment` | POST | Refund a payment |
 | `cancel_payment` | POST | Cancel a payment |
@@ -636,12 +654,15 @@ Enabled per partner; without access every endpoint returns not found.
 | `get_webhook_delivery` | GET | Get a webhook delivery |
 | `retry_webhook_delivery` | POST | Re-enqueue a webhook delivery (sandbox only) |
 
-### Platform (32 tools)
+### Platform (34 tools)
 
-Notifications, communications, usage, integrations, accounting, company groups, addresses, setups, and requirements.
+Console users, notifications, communications, usage, integrations, accounting, company groups, addresses, setups, and requirements.
 
 | Tool | Method | Description |
 |---|---|---|
+| **Users** | | |
+| `list_users` | GET | List the Console users for your organization, newest first |
+| `get_user` | GET | Get a Console user for your organization |
 | **Notifications** | | |
 | `list_notifications` | GET | List notifications |
 | `get_notification` | GET | Get a specific notification |
@@ -685,18 +706,28 @@ Notifications, communications, usage, integrations, accounting, company groups, 
 | **Reports** | | |
 | `get_applied_for_ids_report` | GET | Get the provider-wide applied-for IDs report as JSON or CSV (Console sessions only; otherwise use `get_company_report` with `applied_for_ids_detailed`) |
 
-### Embedded Components (35 tools)
+### Embedded Components (2 tools)
 
-Generate embeddable UI component URLs via `POST /{entity_type}/{entity_id}/components/{component_type}`. All tools accept an `entity_id` and optional `data` configuration.
+Generate embeddable UI component URLs via `POST /{entity_type}/{entity_id}/components/{component_type}`.
 
-**Company components (26):**
-`create_company_previous_provider_access_component`, `create_company_accounting_integration_component`, `create_company_authorization_documents_component`, `create_company_business_details_component`, `create_company_checklist_component`, `create_company_company_reports_component`, `create_company_connect_bank_account_component`, `create_company_details_component`, `create_company_early_enrollment_component`, `create_company_employee_setup_component`, `create_company_filing_authorization_component`, `create_company_filing_preview_component`, `create_company_full_service_setup_submission_component`, `create_company_integrations_component`, `create_company_integrations_authorize_component`, `create_company_pay_history_component`, `create_company_payment_setup_component`, `create_company_progress_tracker_component`, `create_company_run_payroll_component`, `create_company_signatory_agreements_component`, `create_company_tax_documents_component`, `create_company_tax_setup_component`, `create_company_team_setup_component`, `create_company_terms_of_service_component`, `create_company_verification_documents_component`
+| Tool | Method | Description |
+|---|---|---|
+| `list_component_types` | — | List the component types each entity type (company, employee, contractor) supports |
+| `create_component` | POST | Create an embeddable component URL for a company, employee, or contractor, with an optional `subtype` and `data` configuration |
 
-**Employee components (9):**
-`create_employee_benefits_component`, `create_employee_payment_setup_component`, `create_employee_paystubs_component`, `create_employee_post_tax_deductions_component`, `create_employee_profile_component`, `create_employee_ssn_setup_component`, `create_employee_tax_documents_component`, `create_employee_tax_setup_component`, `create_employee_withholdings_setup_component`
+### Workflows (7 tools)
 
-**Contractor components (1):**
-`create_contractor_tax_documents_component`
+Composite tools that combine several API calls into one result.
+
+| Tool | Description |
+|---|---|
+| `get_company_overview` | Company with its employees, payrolls, and bank accounts |
+| `get_employee_snapshot` | Employee with tax params and paystubs |
+| `get_contractor_snapshot` | Contractor with payments and forms |
+| `get_payroll_details` | Payroll with all its items and contractor payments |
+| `diagnose_payment` | Payment with its attempts and originating payroll item |
+| `get_company_tax_overview` | Company tax params, elections, and filings |
+| `get_onboarding_status` | Company onboarding readiness: workplaces, employees, bank accounts, and setup requirements |
 
 ## Development
 
@@ -704,7 +735,7 @@ Generate embeddable UI component URLs via `POST /{entity_type}/{entity_id}/compo
 git clone https://github.com/check-technologies/mcp-server-check.git
 cd mcp-server-check
 uv sync --group dev
-uv run pytest  # 311 tests
+uv run pytest
 ```
 
 ### Pre-commit hooks

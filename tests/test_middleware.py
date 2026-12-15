@@ -23,6 +23,8 @@ from mcp_server_check.middleware import (
 from mcp_server_check.server import CheckMCP, lifespan, setup_tools
 from mcp_server_check.tool_filter import ToolFilter
 
+from tests.test_code_mode import _attach_request, _FakeRequest
+
 JOURNAL_ARGUMENTS = {
     "company_id": "com_001",
     "report_type": "payroll_journal",
@@ -320,8 +322,46 @@ class TestResultBudgetMiddleware:
         assert 0 < kept < 100
         assert page["results"][0]["id"] == "emp_" + "0" * 20
         assert page["results_omitted"] == 100 - kept
+        assert page["result_count"] == kept
         assert "next_cursor" not in page
         assert f"limit={kept}" in page["hint"]
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize("tool_mode", ["all", "dynamic"])
+    async def test_opt_out_header_returns_the_whole_list(
+        self, mock_api, make_server, monkeypatch, tool_mode
+    ):
+        mock_api.get("/employees").mock(
+            return_value=httpx.Response(200, json=employees(100))
+        )
+        monkeypatch.setenv(ResultBudgetMiddleware.ENV_VAR, "3000")
+        _attach_request(monkeypatch, _FakeRequest(headers={"x-mcp-result-budget": "0"}))
+
+        result = await call(
+            make_server(tool_mode), tool_mode, "list_employees", {"limit": 100}
+        )
+
+        page = json.loads(result.content[0].text)
+        assert len(page["results"]) == page["result_count"] == 100
+        assert page["next_cursor"] == "abc"
+        assert "results_omitted" not in page
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize("value", ["1", "false", ""])
+    async def test_other_header_values_keep_the_budget(
+        self, mock_api, make_server, monkeypatch, value
+    ):
+        mock_api.get("/employees").mock(
+            return_value=httpx.Response(200, json=employees(100))
+        )
+        monkeypatch.setenv(ResultBudgetMiddleware.ENV_VAR, "3000")
+        _attach_request(
+            monkeypatch, _FakeRequest(headers={"x-mcp-result-budget": value})
+        )
+
+        result = await call(make_server("all"), "all", "list_employees", {"limit": 100})
+
+        assert json.loads(result.content[0].text)["results_omitted"] > 0
 
     @pytest.mark.anyio
     async def test_list_under_budget_is_unchanged(self, mock_api, make_server):

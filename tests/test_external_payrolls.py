@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import httpx
 import pytest
 
@@ -62,6 +64,27 @@ async def test_create_external_payroll(mock_api, ctx):
         payday="2026-01-17",
     )
     assert result["id"] == "ep_new"
+
+
+@pytest.mark.anyio
+async def test_create_external_payroll_sends_the_type_only_when_given(mock_api, ctx):
+    route = mock_api.post("/external_payrolls").mock(
+        return_value=httpx.Response(201, json={"id": "ep_new"})
+    )
+    fields = {
+        "company": "com_001",
+        "period_start": "2026-01-01",
+        "period_end": "2026-01-15",
+        "payday": "2026-01-17",
+    }
+
+    await create_external_payroll(ctx, **fields)
+    assert "type" not in json.loads(route.calls.last.request.content)
+
+    await create_external_payroll(ctx, **fields, type="third_party_sick_pay")
+    assert json.loads(route.calls.last.request.content)["type"] == (
+        "third_party_sick_pay"
+    )
 
 
 @pytest.mark.anyio

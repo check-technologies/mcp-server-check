@@ -140,10 +140,13 @@ class ResultBudgetMiddleware(Middleware):
     with "prompt is too long". A list result over the budget keeps the records
     that fit and says how many were left out. Any other result over the budget
     becomes a ResponseTooLargeError, so the model narrows the call instead of
-    reading a document cut off mid-way.
+    reading a document cut off mid-way. A caller that is a program, whose
+    results no model reads, sends OPT_OUT_HEADER as 0 and gets every result
+    whole; opted_out reports whether the current request did.
     """
 
     ENV_VAR = "CHECK_MAX_RESULT_CHARS"
+    OPT_OUT_HEADER = "x-mcp-result-budget"
     # About 12k tokens. Prod results sit well under it (p99 about 50k), so it
     # only catches the outliers.
     DEFAULT_MAX_CHARS = 50_000
@@ -153,13 +156,20 @@ class ResultBudgetMiddleware(Middleware):
         {"search_tools", "list_toolsets", "get_stubs"}
     )
 
-    def __init__(self, max_chars: int = DEFAULT_MAX_CHARS) -> None:
+    def __init__(
+        self,
+        max_chars: int = DEFAULT_MAX_CHARS,
+        opted_out: Callable[[], bool] = lambda: False,
+    ) -> None:
         if max_chars <= 0:
             raise ValueError(f"max_chars must be positive, got {max_chars}")
         self.max_chars = max_chars
+        self._opted_out = opted_out
 
     @classmethod
-    def from_env(cls) -> ResultBudgetMiddleware | None:
+    def from_env(
+        cls, opted_out: Callable[[], bool] = lambda: False
+    ) -> ResultBudgetMiddleware | None:
         """Configure from CHECK_MAX_RESULT_CHARS; a 0 value disables the budget."""
         value = os.environ.get(cls.ENV_VAR, str(cls.DEFAULT_MAX_CHARS))
         try:
@@ -168,7 +178,7 @@ class ResultBudgetMiddleware(Middleware):
             raise ValueError(
                 f"{cls.ENV_VAR} must be a whole number of characters, got {value!r}"
             ) from None
-        return cls(max_chars) if max_chars else None
+        return cls(max_chars, opted_out) if max_chars else None
 
     async def on_call_tool(
         self,
@@ -179,6 +189,8 @@ class ResultBudgetMiddleware(Middleware):
         if (
             not isinstance(result, ToolResult)
             or context.message.name in self.EXEMPT_TOOLS
+            # Safe to honor: the budget guards only the caller's own context.
+            or self._opted_out()
         ):
             return result
         tool = ToolCall.from_request(context.message).name
@@ -322,6 +334,9 @@ def _program_shape(result: ToolResult) -> dict[str, Any] | None:
 def _page_of(data: dict[str, Any], kept: int) -> dict[str, Any]:
     records = data["results"]
     page = {**data, "results": records[:kept], "results_omitted": len(records) - kept}
+    if "result_count" in page:
+        # The records in this response; results_omitted counts the rest.
+        page["result_count"] = kept
     # The cursor starts after the full page, so following it would skip the
     # omitted records.
     page.pop("next_cursor", None)

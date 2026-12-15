@@ -23,7 +23,6 @@ from mcp_server_check.code_mode import (
     render_stubs,
     render_trace,
 )
-from mcp_server_check.code_state import KeyValueStore, state_scope
 from mcp_server_check.errors import CheckToolError
 from mcp_server_check.helpers import CheckContext
 from mcp_server_check.middleware import (
@@ -54,9 +53,9 @@ sensitive employee/contractor data.
 - **Company** → has Workplaces, Employees, Contractors, Pay Schedules, Bank Accounts
 - **Employee** (W-2) → has Earning Rates, Benefits, Post-Tax Deductions, Tax Params, Forms
 - **Contractor** (1099) → has Contractor Payments
-- **Payroll** → has Payroll Items (one per employee) and Contractor Payments
+- **Payroll** → has Payroll Items (one per employee) and Contractor Payments. Its status does not say whether a wire arrived: a wire-funded payroll can be `processing` while Check still waits for the money
 - **Payroll Item** → has Earnings, Reimbursements, Benefit/Deduction overrides
-- **Payment** → tracks actual money movement (ACH/wire), has Payment Attempts
+- **Payment** → tracks actual money movement (ACH/wire), has Payment Attempts. An attempt's `created_at` is when Check started expecting the money (for a wire, at approval), not when it arrived; the API has no arrival time. Whether a wire arrived is the funding attempt's status: `paid` means received
 
 ## Key Workflows
 
@@ -112,8 +111,9 @@ Prefer the workflow tools when they fit — they combine multiple API calls in o
 CODE_MODE_INSTRUCTIONS = """\
 
 ## Code Mode
-This server runs in code mode: every Check API call happens inside a Python \
-program you write and run with run_code. A single call is a one-line program.
+When run_code is listed, every Check API call happens inside a Python \
+program you write and run with run_code. A single call is a one-line program. \
+When search_tools and run_tool are listed instead, ignore this section.
 - The `check` module is already imported, and so are `asyncio` and `json`. \
 `check` has one async function per Check tool, named as get_stubs lists \
 them. Call them with keyword arguments and `await` them; use asyncio.gather \
@@ -151,12 +151,13 @@ programs where you can.
 """
 
 
-# Dynamic mode registers both sets and shows one of them per request: the
-# dynamic tools, or, when the active filter has code_mode set (CHECK_CODE_MODE=1
-# for every request, the X-MCP-Code-Mode header or code_mode query parameter
-# for one), only the code-mode tools, so every API call goes through run_code.
-# CHECK_EXCLUDE_TOOLS still hides the code-mode tools, so a server can refuse
-# the opt-in.
+# Dynamic mode registers both sets and shows one of them per request. Code
+# mode is the default wherever programs can run (CHECK_CODE_MICROVM_IMAGE is
+# set): only the code-mode tools are listed, so every API call goes through
+# run_code. CHECK_CODE_MODE=0 turns it off for every request, and the
+# X-MCP-Code-Mode header or code_mode query parameter turns it on or off for
+# one; with it off, the dynamic tools are listed instead. CHECK_EXCLUDE_TOOLS
+# still hides the code-mode tools, so a server can refuse code mode outright.
 CODE_MODE_TOOLS: frozenset[str] = frozenset({"get_stubs", "run_code"})
 DYNAMIC_TOOLS: frozenset[str] = frozenset({"search_tools", "list_toolsets", "run_tool"})
 
@@ -197,8 +198,9 @@ class CheckMCP(FastMCP):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self._registry: dict[str, str] = {}
-        # Without a MicroVM image, CHECK_CODE_MODE and the request opt-ins
-        # are ignored, so the request gets the normal tools.
+        # Code mode is on by default when a MicroVM image is configured.
+        # Without one, CHECK_CODE_MODE and the request switches are ignored,
+        # so the request gets the dynamic tools.
         self._code_mode_available = code_mode_available()
         self._static_filter: ToolFilter = self._usable(ToolFilter.from_env())
         self._tool_index: ToolIndex | None = None
@@ -209,13 +211,15 @@ class CheckMCP(FastMCP):
         if response_size_limit is not None:
             self.add_middleware(response_size_limit)
         # Added last so the size limit measures the result after any trimming.
-        result_budget = ResultBudgetMiddleware.from_env()
+        result_budget = ResultBudgetMiddleware.from_env(self.skips_result_budget)
         if result_budget is not None:
             self.add_middleware(result_budget)
 
     def _usable(self, tf: ToolFilter) -> ToolFilter:
-        if tf.code_mode and not self._code_mode_available:
-            return dataclasses.replace(tf, code_mode=False)
+        """Resolve code_mode: on unless switched off, and only with an image."""
+        code_mode = self._code_mode_available and tf.code_mode is not False
+        if tf.code_mode is not code_mode:
+            return dataclasses.replace(tf, code_mode=code_mode)
         return tf
 
     def active_tool_filter(self) -> ToolFilter:
@@ -243,6 +247,19 @@ class CheckMCP(FastMCP):
         except Exception:
             pass
         return self._static_filter
+
+    def skips_result_budget(self) -> bool:
+        """Return whether the current request opted out of the result budget.
+
+        Only the header value 0 opts out; any other value, no header, and a
+        transport without HTTP requests keep the budget.
+        """
+        try:
+            headers = self._mcp_server.request_context.request.headers
+            value = headers.get(ResultBudgetMiddleware.OPT_OUT_HEADER) or ""
+            return value.strip() == "0"
+        except Exception:
+            return False
 
     def is_tool_available(self, name: str) -> bool:
         """Return whether the current request can call the Check tool name."""
@@ -282,10 +299,19 @@ class CheckMCP(FastMCP):
         tf = self.active_tool_filter()
         if self._tool_index is not None:
             if name in CODE_MODE_TOOLS and not tf.code_mode:
+                if not self._code_mode_available:
+                    how = (
+                        "this server cannot run programs (it has no "
+                        "CHECK_CODE_MICROVM_IMAGE). Use search_tools and run_tool."
+                    )
+                else:
+                    how = (
+                        "enable it with CHECK_CODE_MODE=1, the X-MCP-Code-Mode: 1 "
+                        "header, or the code_mode=1 query parameter."
+                    )
                 raise ToolError(
                     f"Tool '{name}' is not available in the current configuration: "
-                    "code mode is off. Enable it with CHECK_CODE_MODE=1, the "
-                    "X-MCP-Code-Mode: 1 header, or the code_mode=1 query parameter."
+                    f"code mode is off, and {how}"
                 )
             if name in CODE_MODE_TOOLS and not _code_mode_tool_allowed(tf, name):
                 raise ToolError(
@@ -305,11 +331,7 @@ class CheckMCP(FastMCP):
         return await super().call_tool(name, arguments, **kwargs)
 
 
-def _setup_dynamic_mode(
-    server: CheckMCP,
-    code_state_store: KeyValueStore | None = None,
-    code_state_local_scope: bool = False,
-) -> None:
+def _setup_dynamic_mode(server: CheckMCP) -> None:
     """Configure the server with meta-tools instead of individual tools.
 
     Registers search_tools, list_toolsets, and run_tool, plus get_stubs and
@@ -319,7 +341,7 @@ def _setup_dynamic_mode(
     index = ToolIndex()
     index.build()
     server._tool_index = index
-    runner = CodeRunner(index, state_store=code_state_store)
+    runner = CodeRunner(index)
     server._code_runner = runner
 
     @server.tool(
@@ -468,7 +490,6 @@ def _setup_dynamic_mode(
             runner.visible_entries(tf, toolset=toolset, tools=tools),
             mark_writes=True,
             full=full,
-            state=runner.state_enabled,
         )
 
     # The compact stubs for every tool this request may see, as a resource,
@@ -489,12 +510,7 @@ def _setup_dynamic_mode(
     )
     def code_stubs() -> str:
         tf = server.active_tool_filter()
-        return render_stubs(
-            runner.visible_entries(tf),
-            mark_writes=True,
-            full=False,
-            state=runner.state_enabled,
-        )
+        return render_stubs(runner.visible_entries(tf), mark_writes=True, full=False)
 
     @server.tool(
         title="Run Code",
@@ -535,8 +551,7 @@ def _setup_dynamic_mode(
         Check credentials; only `check.*` calls reach the Check API.
         Each program starts empty: no variable, import, or fetched record
         from an earlier program exists in the next one, so carry IDs forward
-        as literals or refetch them, or, when the stubs header documents
-        check.save, save them for later programs.
+        as literals or refetch them.
 
         code: The Python source to run.
         writes: Names of write tools (create_*, update_*, approve_*, ...) the
@@ -548,13 +563,7 @@ def _setup_dynamic_mode(
         async def report(record: CallRecord, finished: int) -> None:
             await ctx.report_progress(progress=finished, message=record.summary())
 
-        result = await runner.run(
-            code,
-            tf,
-            writes or [],
-            on_call=report,
-            state_scope=_request_state_scope(server, code_state_local_scope),
-        )
+        result = await runner.run(code, tf, writes or [], on_call=report)
         trace = render_trace(
             [CallRecord.from_dict(c) for c in result["calls"]],
             result["duration_ms"],
@@ -616,7 +625,7 @@ def _register_resources(server: CheckMCP) -> None:
         },
         "payroll_type": {
             "description": "Valid values for the type field on payrolls.",
-            "values": ["regular", "off_cycle", "amendment"],
+            "values": ["regular", "off_cycle", "amendment", "third_party_sick_pay"],
         },
         "funding_payment_method": {
             "description": "Valid values for funding_payment_method on payrolls.",
@@ -691,55 +700,17 @@ def _register_resources(server: CheckMCP) -> None:
         )
 
 
-def _request_state_scope(server: CheckMCP, allow_local: bool) -> str | None:
-    """Where this run_code request's check.save values live, or None."""
-    try:
-        request = server._mcp_server.request_context.request
-    except Exception:
-        # No request context at all: nothing identifies the caller.
-        return None
-    return state_scope(request, allow_local=allow_local)
-
-
-def _code_state_store_from_env() -> KeyValueStore | None:
-    """CHECK_CODE_STATE=memory keeps check.save values in this process.
-
-    Right for stdio and a single long-lived HTTP process. A deployment that
-    runs many processes (Lambda) must pass a shared store to setup_tools
-    instead, or a later program may land on a process that never saw the
-    save.
-    """
-    if os.environ.get("CHECK_CODE_STATE", "").lower() != "memory":
-        return None
-    from key_value.aio.stores.memory import MemoryStore
-
-    return MemoryStore()
-
-
-def setup_tools(
-    server: CheckMCP,
-    tool_mode: str = "dynamic",
-    *,
-    code_state_store: KeyValueStore | None = None,
-    code_state_local_scope: bool = False,
-) -> None:
+def setup_tools(server: CheckMCP, tool_mode: str = "dynamic") -> None:
     """Register tools, resources, and dynamic mode on a CheckMCP instance.
 
     This is the public entry point for configuring a CheckMCP server with
     all Check API tools.  The ``mcp-server-check-hosted`` package calls
     this on its own server instance to reuse the tool definitions.
-
-    ``code_state_store`` is where run_code programs' check.save values live
-    (any key_value AsyncKeyValue store). None leaves programs stateless.
-    Over HTTP a request's values are scoped to its credential and its
-    X-MCP-Conversation-Id header. ``code_state_local_scope`` lets a request
-    with no HTTP request behind it (stdio) use one process-wide scope; set it
-    only for a server that serves a single client.
     """
     if tool_mode == "all":
         register_all(server, registry=server._registry)
     else:
-        _setup_dynamic_mode(server, code_state_store, code_state_local_scope)
+        _setup_dynamic_mode(server)
     _register_resources(server)
 
 
@@ -747,19 +718,16 @@ def _create_server() -> CheckMCP:
     """Create and configure the MCP server from CHECK_TOOL_MODE and CHECK_CODE_MODE."""
     tool_mode = os.environ.get("CHECK_TOOL_MODE", "dynamic").lower()
     instructions = SERVER_INSTRUCTIONS
-    env_filter = ToolFilter.from_env()
-    if tool_mode != "all" and env_filter.code_mode and code_mode_available():
+    # Code mode is on by default where programs can run, and a request can
+    # still switch it off, so the code-mode section says when it applies.
+    if (
+        tool_mode != "all"
+        and ToolFilter.from_env().code_mode is not False
+        and code_mode_available()
+    ):
         instructions += CODE_MODE_INSTRUCTIONS
     server = CheckMCP("Check Payroll API", instructions=instructions, lifespan=lifespan)
-    store = _code_state_store_from_env()
-    # A memory store lives in this one process, which serves one client
-    # over stdio, so a request-less call may use the process-wide scope.
-    setup_tools(
-        server,
-        tool_mode,
-        code_state_store=store,
-        code_state_local_scope=store is not None,
-    )
+    setup_tools(server, tool_mode)
     return server
 
 
@@ -771,9 +739,10 @@ def main():
         print("Error: CHECK_API_KEY environment variable is required", file=sys.stderr)
         sys.exit(1)
     tool_mode = os.environ.get("CHECK_TOOL_MODE", "dynamic").lower()
+    env_code_mode = ToolFilter.from_env().code_mode
     if tool_mode == "all":
         print("Running in all-tools mode (legacy)", file=sys.stderr)
-        if mcp._static_filter.code_mode:
+        if env_code_mode:
             print(
                 "CHECK_CODE_MODE is ignored in all-tools mode (run_code needs "
                 "CHECK_TOOL_MODE=dynamic)",
@@ -781,15 +750,16 @@ def main():
             )
     elif mcp._static_filter.code_mode:
         print(
-            "Running in code mode (get_stubs + run_code)",
-            file=sys.stderr,
-        )
-    elif ToolFilter.from_env().code_mode:
-        print(
-            "CHECK_CODE_MODE is ignored: code mode needs CHECK_CODE_MICROVM_IMAGE",
+            "Running in code mode (get_stubs + run_code); requests can opt out "
+            "with X-MCP-Code-Mode: 0",
             file=sys.stderr,
         )
     else:
+        if env_code_mode and not code_mode_available():
+            print(
+                "CHECK_CODE_MODE is ignored: code mode needs CHECK_CODE_MICROVM_IMAGE",
+                file=sys.stderr,
+            )
         print(
             "Running in dynamic tool mode (3 meta-tools)",
             file=sys.stderr,
