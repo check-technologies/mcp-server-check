@@ -520,7 +520,7 @@ Asynchronous reporting. `create_report_run` returns a `run_` ID, `get_report_run
 | `list_report_runs` | GET | List report runs; filter by company, `report_type`, and status |
 | `get_report_run` | GET | Get a report run and its current status |
 | `download_report_run` | GET | Get a presigned download link, valid for about 60 seconds |
-| `create_report_run` | POST | Start a `payroll_journal` or `payroll_summary` run over a payday range, as CSV (default) or, with `format="pdf"`, as a PDF for one company |
+| `create_report_run` | POST | Start a `payroll_journal`, `payroll_summary`, or `loss_reimbursement` run. Journal and summary use a payday range, CSV (default) or PDF for one company; loss reimbursement zips nightly CSVs by `report_date_from`/`report_date_to` (provider-scoped, CSV only, feature-flagged) |
 
 ### Forms (4 tools)
 

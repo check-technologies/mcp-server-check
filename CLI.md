@@ -327,6 +327,10 @@ check report-runs create --report payroll_journal \
 check report-runs create --report payroll_journal --format pdf --company com_xxxxx \
   --parameters '{"payday_from":"2026-01-01","payday_to":"2026-03-31"}'
 
+# Loss reimbursement (provider-scoped; omit --company)
+check report-runs create --report loss_reimbursement \
+  --parameters '{"report_date_from":"2026-11-01","report_date_to":"2026-11-30"}'
+
 # Poll until status is "completed" or "failed"
 check report-runs get run_xxxxx
 

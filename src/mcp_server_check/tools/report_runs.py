@@ -20,23 +20,26 @@ from mcp_server_check.helpers import (
 REPORT_RUN_TYPES = [
     "payroll_journal",
     "payroll_summary",
+    "loss_reimbursement",
 ]
 
 
 async def list_report_runs(
     ctx: Ctx,
     company: str | None = None,
-    report_type: Literal["payroll_journal", "payroll_summary"] | None = None,
+    report_type: Literal["payroll_journal", "payroll_summary", "loss_reimbursement"]
+    | None = None,
     status: Literal["generating", "completed", "failed"] | None = None,
     limit: int | None = None,
     cursor: str | None = None,
 ) -> dict:
-    """List payroll journal and payroll summary report runs.
+    """List report runs.
 
     Args:
         company: Filter to report runs scoped to this company ID.
-        report_type: Filter by report: "payroll_journal" or "payroll_summary".
-            create_report_run takes the same value as `report`.
+        report_type: Filter by report: "payroll_journal", "payroll_summary", or
+            "loss_reimbursement". create_report_run takes the same value as
+            `report`.
         status: Filter by report run status: "generating", "completed", or
             "failed".
         limit: Maximum number of results to return.
@@ -84,7 +87,7 @@ async def download_report_run(ctx: Ctx, report_run_id: str) -> dict:
 
 async def create_report_run(
     ctx: Ctx,
-    report: Literal["payroll_journal", "payroll_summary"],
+    report: Literal["payroll_journal", "payroll_summary", "loss_reimbursement"],
     parameters: dict,
     *,
     company: str | None = None,
@@ -92,17 +95,19 @@ async def create_report_run(
     metadata: dict | None = None,
     idempotency_key: str | None = None,
 ) -> dict:
-    """Start an asynchronous payroll journal or payroll summary report run.
+    """Start an asynchronous report run.
 
     Reports are generated in the background: this returns a report run with a
     `run_` ID and a "generating" status. Poll get_report_run until it reaches a
     terminal status, then call download_report_run for the file.
 
     Args:
-        report: The report to generate: "payroll_journal" or "payroll_summary".
-        parameters: Report parameters; "payday_from" and "payday_to" are required
-            unless "correction" is set. Both are YYYY-MM-DD and bound the paydays
-            the report covers. Optional "additional_columns" is a list of extra
+        report: The report to generate: "payroll_journal", "payroll_summary",
+            or "loss_reimbursement".
+        parameters: Report parameters. For "payroll_journal" and
+            "payroll_summary", "payday_from" and "payday_to" are required unless
+            "correction" is set. Both are YYYY-MM-DD and bound the paydays the
+            report covers. Optional "additional_columns" is a list of extra
             columns: both reports accept "employee.id" and "contractor.id", and
             "payroll_journal" also accepts "payroll.id". Optional "payroll" is
             one payroll ID that limits the report to that payroll. Optional
@@ -111,13 +116,22 @@ async def create_report_run(
             needs no payday range, and a payday range sent with it adds that
             range's payrolls to the report. The correction must have a
             succeeded preview, or the run ends "failed" with no reason given.
+            For "loss_reimbursement", "report_date_from" and "report_date_to"
+            are required (YYYY-MM-DD) and bound which nightly loss
+            reconciliation CSVs are zipped into the output. Omit other payroll
+            journal/summary keys.
         company: Company ID to scope the report to. Omit to cover every company
             the API key can reach. Required with parameters "correction" and
-            with format "pdf".
+            with format "pdf". Omit for "loss_reimbursement" (provider-scoped
+            only; the API rejects `company`).
         format: The file to produce: "csv" (the default) or "pdf". Both
             "payroll_journal" and "payroll_summary" accept "pdf", which needs
             `company` and accepts only the "payday_from", "payday_to",
-            "payroll", and "contractors" parameters.
+            "payroll", and "contractors" parameters. "loss_reimbursement" is
+            CSV only; omit `format` or pass "csv". Providers need the
+            ENABLE_LOSS_RECONCILIATION_PRODUCT feature flag for
+            "loss_reimbursement", or the API returns a validation error on
+            `report`.
         metadata: Arbitrary key-value object stored on the report run.
         idempotency_key: Sent as the X-Idempotency-Key header to make retries safe.
     """

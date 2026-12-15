@@ -17,7 +17,7 @@ from mcp_server_check.tools.report_runs import (
 
 
 def test_report_run_type_count():
-    assert len(REPORT_RUN_TYPES) == 2
+    assert len(REPORT_RUN_TYPES) == 3
 
 
 @pytest.mark.anyio
@@ -69,6 +69,36 @@ async def test_create_report_run_sends_format(mock_api, ctx):
         "parameters": {"payday_from": "2026-01-01", "payday_to": "2026-03-31"},
         "company": "com_001",
         "format": "pdf",
+    }
+
+
+@pytest.mark.anyio
+async def test_create_loss_reimbursement_report_run(mock_api, ctx):
+    route = mock_api.post("/report_runs").mock(
+        return_value=httpx.Response(
+            201,
+            json={
+                "id": "run_002",
+                "report": "loss_reimbursement",
+                "status": "generating",
+            },
+        )
+    )
+    result = await create_report_run(
+        ctx,
+        report="loss_reimbursement",
+        parameters={
+            "report_date_from": "2026-11-01",
+            "report_date_to": "2026-11-30",
+        },
+    )
+    assert result["id"] == "run_002"
+    assert json.loads(route.calls.last.request.content) == {
+        "report": "loss_reimbursement",
+        "parameters": {
+            "report_date_from": "2026-11-01",
+            "report_date_to": "2026-11-30",
+        },
     }
 
 
