@@ -11,6 +11,7 @@ from mcp_server_check.types import BulkEmployeeTaxParamUpdate, TaxParamUpdate
 from mcp_server_check.helpers import (
     Ctx,
     api_path,
+    apply_clear_fields,
     build_body,
     build_params,
     check_api_delete,
@@ -20,6 +21,8 @@ from mcp_server_check.helpers import (
     check_api_post,
     with_next_cursor,
 )
+
+_OVERRIDE_CLEARABLE = frozenset({"qualified_overtime_compensation", "retirement_plan"})
 
 
 # --- Company Tax Params ---
@@ -1062,8 +1065,12 @@ async def create_employee_tax_statement_overrides(
     The request body is a non-empty overrides array (max 500 rows). Each row
     requires employee and year, and may include qualified_overtime_compensation
     (money string or null), other_lines (list of objects with label and amount
-    money strings), retirement_plan (boolean or null for W-2 Box 13), and
-    metadata. Each row's company comes from its employee,
+    money strings), retirement_plan (W-2 Box 13 Retirement plan: true checks it,
+    false leaves it unchecked, null reports what Check computes), and metadata.
+    A row replaces the stored override, so leaving out
+    qualified_overtime_compensation or retirement_plan stores null; to change
+    one field alone, use update_employee_tax_statement_override. Each row's
+    company comes from its employee,
     so one batch may cover employees of several companies the caller can
     access. Every row applies atomically or none do: an employee that doesn't
     exist or that the caller can't access fails the batch with "Employee not
@@ -1091,30 +1098,39 @@ async def update_employee_tax_statement_override(
     other_lines: list[dict] | None = None,
     retirement_plan: bool | None = None,
     metadata: dict | None = None,
+    clear_fields: list[Literal["qualified_overtime_compensation", "retirement_plan"]]
+    | None = None,
 ) -> dict:
     """Update an employee tax statement override.
 
     employee and year cannot be changed; delete and create a new override instead.
+    Fields left out are unchanged.
 
     Args:
         override_id: The override ID (e.g. "ets_ovr_xxxxx").
-        qualified_overtime_compensation: Money string (e.g. "900.00") or null to clear.
+        qualified_overtime_compensation: Money string (e.g. "900.00").
         other_lines: List of line objects, each with label (string) and amount
             (money string).
-        retirement_plan: W-2 Box 13 retirement plan indicator (true or false), or
-            null to clear. Must be a JSON boolean, not a string.
+        retirement_plan: W-2 Box 13 Retirement plan. true checks it and false
+            leaves it unchecked, whatever Check computes from the employee's
+            retirement contributions.
         metadata: Arbitrary key-value metadata for the override.
+        clear_fields: Fields to send as null. Accepts
+            "qualified_overtime_compensation" and "retirement_plan"; clearing
+            retirement_plan returns Box 13 to the value Check computes.
     """
+    body = build_body(
+        {},
+        qualified_overtime_compensation=qualified_overtime_compensation,
+        other_lines=other_lines,
+        retirement_plan=retirement_plan,
+        metadata=metadata,
+    )
+    apply_clear_fields(body, clear_fields, _OVERRIDE_CLEARABLE)
     return await check_api_patch(
         ctx,
         api_path("employee_tax_statement_overrides", override_id),
-        data=build_body(
-            {},
-            qualified_overtime_compensation=qualified_overtime_compensation,
-            other_lines=other_lines,
-            retirement_plan=retirement_plan,
-            metadata=metadata,
-        ),
+        data=body,
     )
 
 
