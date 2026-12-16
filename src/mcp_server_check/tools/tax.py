@@ -1062,7 +1062,8 @@ async def create_employee_tax_statement_overrides(
     The request body is a non-empty overrides array (max 500 rows). Each row
     requires employee and year, and may include qualified_overtime_compensation
     (money string or null), other_lines (list of objects with label and amount
-    money strings), and metadata. Each row's company comes from its employee,
+    money strings), retirement_plan (boolean or null for W-2 Box 13), and
+    metadata. Each row's company comes from its employee,
     so one batch may cover employees of several companies the caller can
     access. Every row applies atomically or none do: an employee that doesn't
     exist or that the caller can't access fails the batch with "Employee not
@@ -1071,7 +1072,8 @@ async def create_employee_tax_statement_overrides(
     Args:
         overrides: Override rows to upsert, e.g. [{"employee": "emp_xxxxx",
             "year": 2026, "qualified_overtime_compensation": "900.00",
-            "other_lines": [{"label": "PUCC", "amount": "4200.00"}]}].
+            "other_lines": [{"label": "PUCC", "amount": "4200.00"}],
+            "retirement_plan": true}].
         idempotency_key: Sent as the X-Idempotency-Key header to make retries safe.
     """
     return await check_api_post(
@@ -1087,6 +1089,7 @@ async def update_employee_tax_statement_override(
     override_id: str,
     qualified_overtime_compensation: str | None = None,
     other_lines: list[dict] | None = None,
+    retirement_plan: bool | None = None,
     metadata: dict | None = None,
 ) -> dict:
     """Update an employee tax statement override.
@@ -1098,6 +1101,8 @@ async def update_employee_tax_statement_override(
         qualified_overtime_compensation: Money string (e.g. "900.00") or null to clear.
         other_lines: List of line objects, each with label (string) and amount
             (money string).
+        retirement_plan: W-2 Box 13 retirement plan indicator (true or false), or
+            null to clear. Must be a JSON boolean, not a string.
         metadata: Arbitrary key-value metadata for the override.
     """
     return await check_api_patch(
@@ -1107,6 +1112,7 @@ async def update_employee_tax_statement_override(
             {},
             qualified_overtime_compensation=qualified_overtime_compensation,
             other_lines=other_lines,
+            retirement_plan=retirement_plan,
             metadata=metadata,
         ),
     )
