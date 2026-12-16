@@ -497,11 +497,13 @@ async def test_update_employee_tax_statement_override(mock_api, ctx):
         override_id="ets_ovr_001",
         qualified_overtime_compensation="100.00",
         other_lines=[{"label": "PUCC", "amount": "50.00"}],
+        retirement_plan=True,
     )
     assert result["id"] == "ets_ovr_001"
     assert json.loads(route.calls.last.request.content) == {
         "qualified_overtime_compensation": "100.00",
         "other_lines": [{"label": "PUCC", "amount": "50.00"}],
+        "retirement_plan": True,
     }
 
 
