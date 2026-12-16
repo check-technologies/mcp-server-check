@@ -117,6 +117,93 @@ async def test_update_payroll(mock_api, ctx):
 
 
 @pytest.mark.anyio
+async def test_create_payroll_without_lists_sends_no_include_params(mock_api, ctx):
+    route = mock_api.post("/payrolls").mock(
+        return_value=httpx.Response(201, json={"id": "pay_new"})
+    )
+    await create_payroll(
+        ctx,
+        company="com_001",
+        period_start="2026-01-01",
+        period_end="2026-01-15",
+        payday="2026-01-17",
+    )
+    params = route.calls.last.request.url.params
+    assert "include_items" not in params
+    assert "include_contractor_payments" not in params
+
+
+@pytest.mark.anyio
+async def test_create_payroll_with_items_asks_the_api_to_write_them(mock_api, ctx):
+    # Check API (2025-01-01+) drops inline items unless include_items=true.
+    route = mock_api.post("/payrolls").mock(
+        return_value=httpx.Response(
+            201, json={"id": "pay_new", "items": [{"id": "itm_1"}]}
+        )
+    )
+    items = [{"employee": "emp_001"}]
+    result = await create_payroll(
+        ctx,
+        company="com_001",
+        period_start="2026-01-01",
+        period_end="2026-01-15",
+        payday="2026-01-17",
+        items=items,
+    )
+    request = route.calls.last.request
+    assert json.loads(request.content)["items"] == items
+    assert request.url.params["include_items"] == "true"
+    assert "include_contractor_payments" not in request.url.params
+    assert "items" not in result
+    assert result["items_count"] == 1
+
+
+@pytest.mark.anyio
+async def test_create_payroll_with_contractor_payments_asks_the_api(mock_api, ctx):
+    route = mock_api.post("/payrolls").mock(
+        return_value=httpx.Response(201, json={"id": "pay_new"})
+    )
+    await create_payroll(
+        ctx,
+        company="com_001",
+        period_start="2026-01-01",
+        period_end="2026-01-15",
+        payday="2026-01-17",
+        contractor_payments=[{"contractor": "ctr_001"}],
+    )
+    params = route.calls.last.request.url.params
+    assert params["include_contractor_payments"] == "true"
+    assert "include_items" not in params
+
+
+@pytest.mark.anyio
+async def test_update_payroll_with_lists_asks_the_api_to_write_them(mock_api, ctx):
+    route = mock_api.patch("/payrolls/pay_001").mock(
+        return_value=httpx.Response(200, json={"id": "pay_001"})
+    )
+    await update_payroll(
+        ctx,
+        payroll_id="pay_001",
+        items=[{"employee": "emp_001"}],
+        contractor_payments=[{"contractor": "ctr_001"}],
+    )
+    params = route.calls.last.request.url.params
+    assert params["include_items"] == "true"
+    assert params["include_contractor_payments"] == "true"
+
+
+@pytest.mark.anyio
+async def test_update_payroll_without_lists_sends_no_include_params(mock_api, ctx):
+    route = mock_api.patch("/payrolls/pay_001").mock(
+        return_value=httpx.Response(200, json={"id": "pay_001"})
+    )
+    await update_payroll(ctx, payroll_id="pay_001", payday="2026-01-20")
+    params = route.calls.last.request.url.params
+    assert "include_items" not in params
+    assert "include_contractor_payments" not in params
+
+
+@pytest.mark.anyio
 async def test_update_payroll_restate_correction(mock_api, ctx):
     route = mock_api.patch("/payrolls/pay_001").mock(
         return_value=httpx.Response(
