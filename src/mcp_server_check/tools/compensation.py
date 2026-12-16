@@ -55,6 +55,17 @@ _pay_schedules = Resource(
             doc="Period end date of the first payroll on this schedule (YYYY-MM-DD).",
         ),
         Field(
+            "period_end_days_of_month",
+            list[int],
+            doc=(
+                "For monthly pay_frequency only: a one-element list with a day from 1 "
+                "to 31 when each pay period ends (for example [31] for the last day of "
+                "each month). first_period_end must match that day or the month's last "
+                "day when the month is shorter. Omit unless setting month-end periods; "
+                "send null to clear when changing pay_frequency away from monthly."
+            ),
+        ),
+        Field(
             "second_payday",
             str,
             doc="Second payday date (semimonthly only; must be between one day and one month after first_payday).",
