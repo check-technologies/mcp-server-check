@@ -77,6 +77,26 @@ async def test_create_company(mock_api, ctx):
 
 
 @pytest.mark.anyio
+async def test_create_company_credit_limit(mock_api, ctx):
+    route = mock_api.post("/companies").mock(
+        return_value=httpx.Response(
+            201,
+            json={
+                "id": "com_new",
+                "legal_name": "New Co",
+                "credit_limit": "125000.00",
+            },
+        )
+    )
+    result = await create_company(
+        ctx, legal_name="New Co", credit_limit="125000.00"
+    )
+    assert result["credit_limit"] == "125000.00"
+    body = json.loads(route.calls[0].request.content)
+    assert body["credit_limit"] == "125000.00"
+
+
+@pytest.mark.anyio
 async def test_update_company(mock_api, ctx):
     mock_api.patch("/companies/com_001").mock(
         return_value=httpx.Response(
@@ -85,6 +105,22 @@ async def test_update_company(mock_api, ctx):
     )
     result = await update_company(ctx, company_id="com_001", legal_name="Updated")
     assert result["legal_name"] == "Updated"
+
+
+@pytest.mark.anyio
+async def test_update_company_credit_limit(mock_api, ctx):
+    route = mock_api.patch("/companies/com_001").mock(
+        return_value=httpx.Response(
+            200,
+            json={"id": "com_001", "credit_limit": "250000.00"},
+        )
+    )
+    result = await update_company(
+        ctx, company_id="com_001", credit_limit="250000.00"
+    )
+    assert result["credit_limit"] == "250000.00"
+    body = json.loads(route.calls[0].request.content)
+    assert body == {"credit_limit": "250000.00"}
 
 
 @pytest.mark.anyio
