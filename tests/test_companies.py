@@ -221,6 +221,61 @@ async def test_get_company_paydays_sends_processing_period_and_funding_method(
     assert params["funding_payment_method"] == "wire"
 
 
+def _payday_page(n: int) -> dict:
+    return {
+        "next": "https://api.checkhq.com/companies/com_001/paydays?start=2027-01-01",
+        "previous": None,
+        "results": [
+            {
+                "payday": f"2026-{1 + i // 28:02d}-{1 + i % 28:02d}",
+                "approval_deadline": "x",
+            }
+            for i in range(n)
+        ],
+    }
+
+
+@pytest.mark.anyio
+async def test_get_company_paydays_keeps_the_first_30_by_default(mock_api, ctx):
+    mock_api.get("/companies/com_001/paydays").mock(
+        return_value=httpx.Response(200, json=_payday_page(252))
+    )
+    result = await get_company_paydays(ctx, company_id="com_001")
+    assert len(result["results"]) == 30
+    assert result["results_omitted"] == 222
+    # The API's next link jumps a year ahead, past the dropped paydays.
+    assert "next" not in result
+    assert "previous" not in result
+    last = result["results"][-1]["payday"]
+    assert f"start_date after {last}" in result["hint"]
+
+
+@pytest.mark.anyio
+async def test_get_company_paydays_limit_none_returns_the_whole_window(mock_api, ctx):
+    page = _payday_page(252)
+    mock_api.get("/companies/com_001/paydays").mock(
+        return_value=httpx.Response(200, json=page)
+    )
+    result = await get_company_paydays(ctx, company_id="com_001", limit=None)
+    assert result == page
+
+
+@pytest.mark.anyio
+async def test_get_company_paydays_under_the_limit_is_untouched(mock_api, ctx):
+    page = _payday_page(5)
+    mock_api.get("/companies/com_001/paydays").mock(
+        return_value=httpx.Response(200, json=page)
+    )
+    result = await get_company_paydays(ctx, company_id="com_001", limit=10)
+    assert result == page
+
+
+@pytest.mark.anyio
+async def test_get_company_paydays_rejects_a_limit_below_one(mock_api, ctx):
+    with pytest.raises(ValueError, match="limit"):
+        await get_company_paydays(ctx, company_id="com_001", limit=0)
+
+
 @pytest.mark.anyio
 async def test_get_company_funding_wire_details(mock_api, ctx):
     wire_details = {

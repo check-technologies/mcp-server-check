@@ -315,23 +315,32 @@ async def get_company_paydays(
     ctx: Ctx,
     company_id: str,
     start_date: str | None = None,
-    pay_schedule: str | None = None,
+    limit: int | None = 30,
     processing_period: Literal["four_day", "three_day", "two_day", "one_day"]
     | None = None,
     funding_payment_method: Literal["ach", "wire", "wire_drawdown", "square_banking"]
     | None = None,
 ) -> dict:
-    """Get upcoming paydays for a company.
+    """List the days a company could pay on, each with its approval deadline.
 
-    The API returns a fixed 365-day window beginning at ``start_date``, so there
-    is no end-date parameter to pass. Approval deadlines in the response reflect
-    the ``funding_payment_method`` and ``processing_period`` you pass (the API
-    defaults ``funding_payment_method`` to ``ach`` when omitted).
+    These are eligible paydays (every banking day), not the company's
+    scheduled payroll runs. To find when the next payroll runs, use
+    get_pay_schedule_paydays for the company's pay schedule (list_pay_schedules
+    finds it), or list_payrolls for payrolls already created. Use this tool to
+    see which dates an off-cycle payroll could use and the deadline for each.
+
+    The API returns every eligible payday in the 365 days from ``start_date``
+    (about 250 entries), so this tool keeps the first ``limit`` of them. When
+    it drops some, ``results_omitted`` says how many and ``hint`` says how to
+    continue. Approval deadlines reflect the ``funding_payment_method`` and
+    ``processing_period`` you pass (the API defaults ``funding_payment_method``
+    to ``ach`` when omitted).
 
     Args:
         company_id: The Check company ID.
-        start_date: Start of the window (YYYY-MM-DD). Defaults to today.
-        pay_schedule: Filter by pay schedule ID.
+        start_date: First day to list (YYYY-MM-DD). Defaults to today.
+        limit: How many paydays to return, from start_date on. Default 30.
+            Pass null for the full 365-day window.
         processing_period: Processing period — "four_day" (stored as
             "three_day"), "three_day", "two_day", or "one_day". Some funding
             methods require a specific period; the API returns a validation error
@@ -340,16 +349,37 @@ async def get_company_paydays(
             method — "ach", "wire", "wire_drawdown" (company must be enrolled),
             or "square_banking" (Square only). Default on the API: "ach".
     """
-    return await check_api_get(
+    if limit is not None and limit < 1:
+        raise ValueError(f"limit must be at least 1, or null for all, got {limit}")
+    result = await check_api_get(
         ctx,
         api_path("companies", company_id, "paydays"),
         params=build_params(
             start=start_date,
-            pay_schedule=pay_schedule,
             processing_period=processing_period,
             funding_payment_method=funding_payment_method,
         ),
     )
+    results = result.get("results") if isinstance(result, dict) else None
+    if limit is None or not isinstance(results, list) or len(results) <= limit:
+        return result
+    kept = results[:limit]
+    # The API's next link starts a year after start_date, so following it
+    # would skip the paydays dropped here.
+    trimmed = {k: v for k, v in result.items() if k not in ("next", "previous")}
+    trimmed["results"] = kept
+    trimmed["results_omitted"] = len(results) - limit
+    last = kept[-1].get("payday") if isinstance(kept[-1], dict) else None
+    trimmed["hint"] = (
+        f"Showing the first {limit} of {len(results)} eligible paydays. "
+        + (
+            f"Call again with start_date after {last} for later ones, or "
+            if last
+            else ""
+        )
+        + "pass a larger limit."
+    )
+    return trimmed
 
 
 async def list_company_tax_deposits(
