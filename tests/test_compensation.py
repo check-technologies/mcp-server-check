@@ -64,6 +64,23 @@ async def test_create_pay_schedule(mock_api, ctx):
 
 
 @pytest.mark.anyio
+async def test_create_pay_schedule_sends_period_end_days_of_month(mock_api, ctx):
+    route = mock_api.post("/pay_schedules").mock(
+        return_value=httpx.Response(201, json={"id": "psc_new"})
+    )
+    await create_pay_schedule(
+        ctx,
+        company="com_001",
+        pay_frequency="monthly",
+        first_payday="2026-01-31",
+        first_period_end="2026-01-31",
+        period_end_days_of_month=[31],
+    )
+    body = json.loads(route.calls.last.request.content)
+    assert body["period_end_days_of_month"] == [31]
+
+
+@pytest.mark.anyio
 async def test_create_pay_schedule_sends_idempotency_key(mock_api, ctx):
     route = mock_api.post("/pay_schedules").mock(
         return_value=httpx.Response(201, json={"id": "psc_new"})
