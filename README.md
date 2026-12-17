@@ -270,7 +270,7 @@ claude mcp add --transport http check https://mcp.sandbox.checkhq.com/check/mcp
 | `create_company` | POST | Create a new company |
 | `update_company` | PATCH | Update an existing company |
 | `onboard_company` | POST | Mint an onboarding link (needs a signatory or signer fields) |
-| `get_company_paydays` | GET | Get upcoming paydays for a company |
+| `get_company_paydays` | GET | List eligible paydays and approval deadlines (not scheduled payroll runs) |
 | `list_company_tax_deposits` | GET | List tax deposits for a company |
 | `get_company_benefit_aggregations` | GET | Get benefit aggregations for a company |
 | `get_company_funding_wire_details` | GET | Get wire routing details for funding a company through Check's debit-blocked receiving account |
