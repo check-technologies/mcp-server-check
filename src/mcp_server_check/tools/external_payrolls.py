@@ -238,7 +238,12 @@ async def reopen_external_payroll(ctx: Ctx, payroll_id: str) -> dict:
 async def preview_external_payroll(
     ctx: Ctx, external_payroll_id: str, include_items: bool = False
 ) -> dict:
-    """Preview an external payroll.
+    """Preview an external payroll synchronously.
+
+    On API versions before 2026-10-01, calculation runs in the request and the
+    response includes preview totals. Partners on API version 2026-10-01 and
+    later must use start_preview_external_payroll instead; GET preview returns
+    405 for those versions.
 
     Per-item previews are omitted by default (``items_count`` says how many
     there are); pass ``include_items=true`` to get them inline.
@@ -254,6 +259,35 @@ async def preview_external_payroll(
     return shape_payroll(result, include_items=include_items)
 
 
+async def start_preview_external_payroll(
+    ctx: Ctx,
+    external_payroll_id: str,
+    idempotency_key: str,
+    include_items: bool = False,
+) -> dict:
+    """Start an asynchronous external payroll preview.
+
+    Required on API version 2026-10-01 and later, where GET preview is not
+    allowed. Returns the external payroll with ``preview.status`` set to
+    ``calculating``; poll get_external_payroll until preview completes. Partial
+    per-item preview (the ``item`` query filter on the legacy GET preview) is
+    not supported.
+
+    Args:
+        external_payroll_id: The Check external payroll ID.
+        idempotency_key: Sent as the X-Idempotency-Key header (required by the
+            API for this action).
+        include_items: Shape the response like preview_external_payroll when
+            calculation finishes (default false).
+    """
+    result = await check_api_post(
+        ctx,
+        api_path("external_payrolls", external_payroll_id, "preview"),
+        headers={"X-Idempotency-Key": idempotency_key},
+    )
+    return shape_payroll(result, include_items=include_items)
+
+
 def register(mcp: FastMCP, *, read_only: bool = False) -> None:
     add_annotated_tool(mcp, list_external_payrolls)
     add_annotated_tool(mcp, get_external_payroll)
@@ -264,3 +298,4 @@ def register(mcp: FastMCP, *, read_only: bool = False) -> None:
         add_annotated_tool(mcp, delete_external_payroll)
         add_annotated_tool(mcp, approve_external_payroll)
         add_annotated_tool(mcp, reopen_external_payroll)
+        add_annotated_tool(mcp, start_preview_external_payroll)

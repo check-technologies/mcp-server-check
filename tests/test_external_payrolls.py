@@ -14,6 +14,7 @@ from mcp_server_check.tools.external_payrolls import (
     get_external_payroll,
     list_external_payrolls,
     preview_external_payroll,
+    start_preview_external_payroll,
     update_external_payroll,
 )
 
@@ -92,6 +93,33 @@ async def test_delete_external_payroll(mock_api, ctx):
     mock_api.delete("/external_payrolls/ep_001").mock(return_value=httpx.Response(204))
     result = await delete_external_payroll(ctx, payroll_id="ep_001")
     assert result == {"success": True}
+
+
+@pytest.mark.anyio
+async def test_start_preview_external_payroll(mock_api, ctx):
+    route = mock_api.post("/external_payrolls/ep_001/preview").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "id": "ep_001",
+                "preview": {"status": "calculating"},
+                "items": [{"id": "itm_1"}],
+                "contractor_payments": [],
+            },
+        )
+    )
+    result = await start_preview_external_payroll(
+        ctx,
+        external_payroll_id="ep_001",
+        idempotency_key="idem_preview",
+    )
+    assert result == {
+        "id": "ep_001",
+        "preview": {"status": "calculating"},
+        "items_count": 1,
+        "contractor_payments_count": 0,
+    }
+    assert route.calls.last.request.headers["x-idempotency-key"] == "idem_preview"
 
 
 @pytest.mark.anyio
