@@ -88,6 +88,52 @@ async def test_update_company(mock_api, ctx):
 
 
 @pytest.mark.anyio
+async def test_create_company_with_mailing_address(mock_api, ctx):
+    mock_api.post("/companies").mock(
+        return_value=httpx.Response(201, json={"id": "com_new", "legal_name": "New Co"})
+    )
+    mailing = {
+        "line1": "PO Box 456",
+        "city": "Albany",
+        "state": "NY",
+        "postal_code": "12201",
+    }
+    await create_company(ctx, legal_name="New Co", mailing_address=mailing)
+    body = json.loads(mock_api.post("/companies").calls.last.request.content)
+    assert body["mailing_address"] == mailing
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("kwargs", "expected"),
+    [
+        ({"clear_fields": ["mailing_address"]}, {"mailing_address": None}),
+        ({"clear_fields": []}, {}),
+    ],
+)
+async def test_update_company_clear_mailing_address(mock_api, ctx, kwargs, expected):
+    route = mock_api.patch("/companies/com_001").mock(
+        return_value=httpx.Response(200, json={"id": "com_001"})
+    )
+    await update_company(ctx, company_id="com_001", **kwargs)
+    assert json.loads(route.calls.last.request.content) == expected
+
+
+@pytest.mark.anyio
+async def test_update_company_rejects_mailing_address_clear_conflict(mock_api, ctx):
+    with pytest.raises(
+        ValueError,
+        match="Pass either a value or clear_fields for mailing_address, not both.",
+    ):
+        await update_company(
+            ctx,
+            company_id="com_001",
+            mailing_address={"line1": "PO Box 456"},
+            clear_fields=["mailing_address"],
+        )
+
+
+@pytest.mark.anyio
 async def test_onboard_company(mock_api, ctx):
     mock_api.post("/companies/com_001/onboard").mock(
         return_value=httpx.Response(200, json={"id": "com_001", "status": "active"})
