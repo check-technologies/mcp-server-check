@@ -1,20 +1,22 @@
 """When employees get paid on a wire-funded payroll, computed rather than reasoned.
 
 Checkmate QA (Payments / Wires / Confirm wire received) failed eight turns by
-applying Check's wire cutoffs in prose: it swapped the two deadlines, read
-"5 PM the day before payday" as 5 PM on payday, and invented a
-next-business-day rule for a wire that retries a failed payroll. The rules
-live here as code so a tool can state the answer instead.
+applying Check's wire cutoffs in prose: it swapped the two deadlines and
+invented a next-business-day rule for a wire that retries a failed payroll.
+The rules live here as code so a tool can state the answer instead.
 
 The rules (Check help center, "Funding payroll via wire"):
 
-- Wire received by 5 PM ET on the business day before payday: employee
-  payments settle by 8:30 AM ET on payday.
-- Received after that, by 4 PM ET on payday: they settle by 6 PM ET on
-  payday. The same holds for a wire that retries a payroll whose ACH debit
-  failed.
-- Received after 4 PM ET on payday, or after payday: they settle the next
-  business day after the day the wire is received.
+- Wire received by 11:59 PM ET the day before payday: employee payments settle
+  by 8:30 AM ET on payday.
+- Received on or after payday, by 4 PM ET on a business day: they settle by
+  6 PM ET that day.
+- Received later than that, or on a non-business day: they settle by 8:30 AM ET
+  the next business day.
+
+The rules are the same for a payroll funded by wire from the start and for a
+failed payroll retried by wire. A single payment over $1,000,000 cannot settle
+the same day; it settles the next business day.
 
 Business days are weekdays other than Federal Reserve holidays.
 """
@@ -26,8 +28,8 @@ from zoneinfo import ZoneInfo
 
 ET = ZoneInfo("America/New_York")
 
-PRIOR_DAY_CUTOFF = time(17, 0)
-PAYDAY_CUTOFF = time(16, 0)
+PRIOR_DAY_CUTOFF = time(23, 59)
+SAME_DAY_CUTOFF = time(16, 0)
 MORNING_SETTLEMENT = time(8, 30)
 EVENING_SETTLEMENT = time(18, 0)
 
@@ -83,13 +85,6 @@ def next_business_day(day: date) -> date:
     return day
 
 
-def previous_business_day(day: date) -> date:
-    day -= timedelta(days=1)
-    while not is_business_day(day):
-        day -= timedelta(days=1)
-    return day
-
-
 def _at(day: date, at: time) -> datetime:
     return datetime.combine(day, at, tzinfo=ET)
 
@@ -97,19 +92,15 @@ def _at(day: date, at: time) -> datetime:
 def cutoffs(payday: date) -> dict[str, datetime]:
     """The two receipt deadlines for a payday, in ET."""
     return {
-        "prior_day": _at(previous_business_day(payday), PRIOR_DAY_CUTOFF),
-        "payday": _at(payday, PAYDAY_CUTOFF),
+        "prior_day": _at(payday - timedelta(days=1), PRIOR_DAY_CUTOFF),
+        "payday": _at(payday, SAME_DAY_CUTOFF),
     }
 
 
 def label(moment: datetime) -> str:
-    """'Wed Nov 25, 5:00 PM ET', the form a reply can quote as is."""
+    """'Wed Nov 25, 4:00 PM ET', the form a reply can quote as is."""
     hour = moment.strftime("%I").lstrip("0")
     return f"{moment:%a %b} {moment.day}, {hour}:{moment:%M %p} ET"
-
-
-def _day_label(day: date) -> str:
-    return f"{day:%a %b} {day.day}"
 
 
 def settlement(payday: date, received_at: datetime) -> dict:
@@ -118,72 +109,57 @@ def settlement(payday: date, received_at: datetime) -> dict:
     ``received_at`` must be timezone-aware; it is compared in ET.
     """
     received = received_at.astimezone(ET)
-    deadline = cutoffs(payday)
-    if received <= deadline["prior_day"]:
+    if received.date() < payday:
+        rule = "before_payday"
         by = _at(payday, MORNING_SETTLEMENT)
-        return {
-            "rule": "before_prior_day_cutoff",
-            "settles_by": by.isoformat(),
-            "settles_by_label": label(by),
-            "explanation": (
-                f"Received by {label(deadline['prior_day'])}, the business day "
-                f"before payday, so employee payments settle by {label(by)}."
-            ),
-        }
-    if received <= deadline["payday"]:
-        by = _at(payday, EVENING_SETTLEMENT)
-        return {
-            "rule": "before_payday_cutoff",
-            "settles_by": by.isoformat(),
-            "settles_by_label": label(by),
-            "explanation": (
-                f"Received after {label(deadline['prior_day'])} but by "
-                f"{label(deadline['payday'])}, so employee payments settle "
-                f"the same day, by {label(by)}."
-            ),
-        }
-    day = next_business_day(max(received.date(), payday))
+        reason = f"Received {label(received)}, before payday"
+    elif is_business_day(received.date()) and received <= _at(
+        received.date(), SAME_DAY_CUTOFF
+    ):
+        rule = "same_day"
+        by = _at(received.date(), EVENING_SETTLEMENT)
+        reason = f"Received {label(received)}, by 4:00 PM ET on a business day"
+    else:
+        rule = "next_business_day"
+        by = _at(next_business_day(received.date()), MORNING_SETTLEMENT)
+        reason = (
+            f"Received {label(received)}, after 4:00 PM ET or on a non-business day"
+        )
     return {
-        "rule": "after_payday_cutoff",
-        "settles_on": day.isoformat(),
-        "settles_on_label": _day_label(day),
-        "explanation": (
-            f"Received after {label(deadline['payday'])}, the last payday "
-            "deadline, so employees are not paid on payday; payments settle "
-            f"the next business day after the wire arrives, {_day_label(day)}."
-        ),
+        "rule": rule,
+        "settles_by": by.isoformat(),
+        "settles_by_label": label(by),
+        "explanation": f"{reason}, so employee payments settle by {label(by)}.",
     }
 
 
 def scenarios(payday: date, now: datetime) -> list[dict]:
     """The outcomes still possible for a wire not yet received as of ``now``."""
     now = now.astimezone(ET)
-    deadline = cutoffs(payday)
-    options = []
-    if now <= deadline["prior_day"]:
-        options.append(
-            {
-                "if_received_by": deadline["prior_day"].isoformat(),
-                "if_received_by_label": label(deadline["prior_day"]),
-                **settlement(payday, deadline["prior_day"]),
-            }
-        )
-    if now <= deadline["payday"]:
-        options.append(
-            {
-                "if_received_by": deadline["payday"].isoformat(),
-                "if_received_by_label": label(deadline["payday"]),
-                **settlement(payday, deadline["payday"]),
-            }
-        )
+    deadlines = []
+    if now.date() < payday:
+        deadlines.append(cutoffs(payday)["prior_day"])
+    day = max(now.date(), payday)
+    if not is_business_day(day) or now > _at(day, SAME_DAY_CUTOFF):
+        day = next_business_day(day)
+    deadlines.append(_at(day, SAME_DAY_CUTOFF))
+    options: list[dict] = [
+        {
+            "if_received_by": deadline.isoformat(),
+            "if_received_by_label": label(deadline),
+            **settlement(payday, deadline),
+        }
+        for deadline in deadlines
+    ]
     options.append(
         {
             "if_received_later": True,
-            "rule": "after_payday_cutoff",
+            "rule": "general",
             "explanation": (
-                f"Received after {label(deadline['payday'])}: employees are "
-                "not paid on payday; payments settle the next business day "
-                "after the day the wire arrives."
+                "On or after payday, a wire received by 4:00 PM ET on a "
+                "business day settles by 6:00 PM ET that day. One received "
+                "after 4:00 PM ET, or on a non-business day, settles by "
+                "8:30 AM ET the next business day."
             ),
         }
     )
