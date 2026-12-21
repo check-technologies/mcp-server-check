@@ -340,12 +340,16 @@ async def get_wire_funding_status(
     Check's wire rules in code, in ET, on business days (weekdays that are
     not Federal Reserve holidays):
 
-    - received by 5 PM ET the business day before payday: payments settle by
+    - received by 11:59 PM ET the day before payday: payments settle by
       8:30 AM ET on payday;
-    - received after that, by 4 PM ET on payday: by 6 PM ET on payday, which
-      also holds for a wire that retries a payroll whose ACH debit failed;
-    - received after 4 PM ET on payday, or after payday: the next business
-      day after the wire arrives.
+    - received on or after payday, by 4 PM ET on a business day: by 6 PM ET
+      that day;
+    - received later than that, or on a non-business day: by 8:30 AM ET the
+      next business day.
+
+    The rules are the same for a wire that retries a failed payroll. A single
+    payment over $1,000,000 can't settle the same day; it settles the next
+    business day.
 
     With payroll_id it reads the payroll and all its payments. The wire
     counts as received when the company_cash_requirement payment is paid.
@@ -366,8 +370,8 @@ async def get_wire_funding_status(
         A dict with "now" (the current ET time) and "deposit_timing": its
         "basis" is "wire_received_at", "received_time_unknown" or
         "not_yet_received"; it carries both cutoffs (with *_label forms to
-        quote), then either "settles_by" / "settles_on" with "explanation",
-        or "scenarios", one per outcome still possible. With payroll_id it
+        quote), then either "settles_by" with "explanation", or
+        "scenarios", one per outcome still possible. With payroll_id it
         also has "payroll" (id, payday, status, funding_payment_method),
         "funding" (the company_cash_requirement payments with their attempts,
         "wire_received", "funded_by_wire") and "employee_payments" (counts of

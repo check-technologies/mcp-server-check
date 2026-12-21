@@ -31,67 +31,95 @@ def test_sunday_holiday_is_observed_monday():
     assert date(2022, 12, 26) in wire_timing.fed_holidays(2022)
 
 
-def test_prior_day_cutoff_skips_thanksgiving():
-    # C10226: payday Fri Nov 27, 2026; the business day before is Wed Nov 25.
+def test_cutoffs_are_the_night_before_and_4pm_on_payday():
+    # Payday is the Friday after Thanksgiving: the night before is the holiday.
     cutoffs = wire_timing.cutoffs(date(2026, 11, 27))
-    assert cutoffs["prior_day"] == _et(2026, 11, 25, 17, 0)
+    assert cutoffs["prior_day"] == _et(2026, 11, 26, 23, 59)
     assert cutoffs["payday"] == _et(2026, 11, 27, 16, 0)
 
 
-def test_received_by_prior_day_cutoff_settles_payday_morning():
-    result = wire_timing.settlement(date(2026, 11, 19), _et(2026, 11, 18, 16, 59))
-    assert result["rule"] == "before_prior_day_cutoff"
-    assert result["settles_by"] == _et(2026, 11, 19, 8, 30).isoformat()
-
-
-def test_received_the_night_before_settles_payday_evening():
-    # C9008: a wire "tonight" misses 5 PM today, so it is the 6 PM payday case.
-    result = wire_timing.settlement(date(2026, 11, 19), _et(2026, 11, 18, 21, 0))
-    assert result["rule"] == "before_payday_cutoff"
-    assert result["settles_by"] == _et(2026, 11, 19, 18, 0).isoformat()
-
-
-def test_received_payday_morning_settles_that_evening():
-    # C10226: the wire landed 9:48 AM ET on payday, not the Monday before.
-    result = wire_timing.settlement(date(2026, 11, 27), _et(2026, 11, 27, 9, 48))
-    assert result["rule"] == "before_payday_cutoff"
-    assert result["settles_by_label"] == "Fri Nov 27, 6:00 PM ET"
-
-
-def test_received_after_payday_cutoff_settles_next_business_day():
-    # C9686 / C9682: payday Mon Nov 23, wire at 4:50 PM ET; paid the next day.
-    result = wire_timing.settlement(date(2026, 11, 23), _et(2026, 11, 23, 16, 50))
-    assert result["rule"] == "after_payday_cutoff"
-    assert result["settles_on"] == "2026-11-24"
-
-
-def test_received_after_payday_settles_next_business_day_after_receipt():
-    result = wire_timing.settlement(date(2026, 12, 4), _et(2026, 12, 8, 11, 0))
-    assert result["settles_on"] == "2026-12-09"
+@pytest.mark.parametrize(
+    ("payday", "received_at", "rule", "settles_by"),
+    [
+        pytest.param(
+            date(2026, 11, 19),
+            _et(2026, 11, 18, 16, 59),
+            "before_payday",
+            _et(2026, 11, 19, 8, 30),
+            id="afternoon_before_payday",
+        ),
+        pytest.param(
+            date(2026, 11, 19),
+            _et(2026, 11, 18, 23, 59, 30),
+            "before_payday",
+            _et(2026, 11, 19, 8, 30),
+            id="last_minute_before_payday",
+        ),
+        pytest.param(
+            date(2026, 11, 27),
+            _et(2026, 11, 27, 9, 48),
+            "same_day",
+            _et(2026, 11, 27, 18, 0),
+            id="payday_morning",
+        ),
+        pytest.param(
+            date(2026, 11, 23),
+            _et(2026, 11, 23, 16, 50),
+            "next_business_day",
+            _et(2026, 11, 24, 8, 30),
+            id="payday_after_4pm",
+        ),
+        pytest.param(
+            date(2026, 12, 4),
+            _et(2026, 12, 8, 11, 0),
+            "same_day",
+            _et(2026, 12, 8, 18, 0),
+            id="after_payday_before_4pm",
+        ),
+        pytest.param(
+            date(2026, 12, 4),
+            _et(2026, 12, 8, 17, 0),
+            "next_business_day",
+            _et(2026, 12, 9, 8, 30),
+            id="after_payday_after_4pm",
+        ),
+        pytest.param(
+            date(2026, 12, 4),
+            _et(2026, 12, 5, 11, 0),
+            "next_business_day",
+            _et(2026, 12, 7, 8, 30),
+            id="after_payday_on_a_weekend",
+        ),
+    ],
+)
+def test_settlement(payday, received_at, rule, settles_by):
+    result = wire_timing.settlement(payday, received_at)
+    assert result["rule"] == rule
+    assert result["settles_by"] == settles_by.isoformat()
 
 
 def test_received_at_compares_in_et():
     # 20:30 UTC is 3:30 PM ET in November: before the 4 PM payday cutoff.
     received = datetime.fromisoformat("2026-11-30T20:30:00+00:00")
     result = wire_timing.settlement(date(2026, 11, 30), received)
-    assert result["rule"] == "before_payday_cutoff"
+    assert result["rule"] == "same_day"
+
+
+def test_scenarios_before_payday_list_every_outcome():
+    options = wire_timing.scenarios(date(2026, 11, 23), _et(2026, 11, 19, 9, 0))
+    assert [o["rule"] for o in options] == ["before_payday", "same_day", "general"]
 
 
 def test_scenarios_on_payday_drop_the_morning_option():
     options = wire_timing.scenarios(date(2026, 11, 23), _et(2026, 11, 23, 14, 4))
-    assert [o["rule"] for o in options] == [
-        "before_payday_cutoff",
-        "after_payday_cutoff",
-    ]
+    assert [o["rule"] for o in options] == ["same_day", "general"]
 
 
-def test_scenarios_before_prior_day_cutoff_list_all_three():
-    options = wire_timing.scenarios(date(2026, 11, 23), _et(2026, 11, 19, 9, 0))
-    assert [o["rule"] for o in options] == [
-        "before_prior_day_cutoff",
-        "before_payday_cutoff",
-        "after_payday_cutoff",
-    ]
+def test_scenarios_after_the_cutoff_move_to_the_next_business_day():
+    # Wednesday evening before Thanksgiving: the next business day is Friday.
+    options = wire_timing.scenarios(date(2026, 11, 25), _et(2026, 11, 25, 17, 0))
+    assert options[0]["if_received_by"] == _et(2026, 11, 27, 16, 0).isoformat()
+    assert options[0]["settles_by"] == _et(2026, 11, 27, 18, 0).isoformat()
 
 
 def _payment(pid, type_, direction, status, attempts):
@@ -171,7 +199,7 @@ async def test_received_wire_does_not_infer_a_time_from_created_at(
     timing = result["deposit_timing"]
     assert timing["basis"] == "received_time_unknown"
     assert "settles_by" not in timing
-    assert timing["prior_day_cutoff_label"] == "Wed Nov 25, 5:00 PM ET"
+    assert timing["prior_day_cutoff_label"] == "Thu Nov 26, 11:59 PM ET"
     assert result["employee_payments"]["by_status_and_date"] == [
         {"status": "processing", "expected_completion_date": "2026-11-27", "count": 1},
         {"status": "processing", "expected_completion_date": "2026-11-30", "count": 1},
@@ -207,8 +235,8 @@ async def test_pending_wire_lists_what_is_still_possible(mock_api, ctx, monkeypa
     timing = result["deposit_timing"]
     assert timing["basis"] == "not_yet_received"
     assert [s["rule"] for s in timing["scenarios"]] == [
-        "before_payday_cutoff",
-        "after_payday_cutoff",
+        "same_day",
+        "general",
     ]
 
 
@@ -260,7 +288,7 @@ async def test_ach_payroll_retried_by_wire_counts_as_wire_funded(
 
     assert result["funding"]["funded_by_wire"] is True
     scenarios = result["deposit_timing"]["scenarios"]
-    assert scenarios[0]["rule"] == "before_payday_cutoff"
+    assert scenarios[0]["rule"] == "same_day"
     assert scenarios[0]["settles_by"] == _et(2026, 11, 30, 18, 0).isoformat()
 
 
@@ -310,8 +338,10 @@ async def test_what_if_without_a_payroll(ctx, monkeypatch):
         ctx, payday="2026-11-23", wire_received_at="2026-11-23T16:30"
     )
 
-    assert result["deposit_timing"]["rule"] == "after_payday_cutoff"
-    assert result["deposit_timing"]["settles_on"] == "2026-11-24"
+    assert result["deposit_timing"]["rule"] == "next_business_day"
+    assert (
+        result["deposit_timing"]["settles_by"] == _et(2026, 11, 24, 8, 30).isoformat()
+    )
 
 
 @pytest.mark.anyio
