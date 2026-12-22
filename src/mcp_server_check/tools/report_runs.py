@@ -109,8 +109,9 @@ async def create_report_run(
             "correction" is a correction ID (e.g. "cor_xxxxx") that reports on
             that correction's payrolls; it requires top-level `company` and
             needs no payday range, and a payday range sent with it adds that
-            range's payrolls to the report. The correction must have a
-            succeeded preview, or the run ends "failed" with no reason given.
+            range's payrolls to the report. The correction's
+            "preview.status" must be "succeeded", or its "preview" and "totals"
+            both not null; otherwise the run ends "failed" with no reason given.
         company: Company ID to scope the report to. Omit to cover every company
             the API key can reach. Required with parameters "correction" and
             with format "pdf".

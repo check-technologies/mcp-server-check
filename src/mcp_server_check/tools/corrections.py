@@ -63,9 +63,11 @@ async def get_correction(ctx: Ctx, correction_id: str) -> dict:
 
     Poll this after preview_correction or approve_correction: each runs in the
     background and reports progress on the correction's "preview" or "approval"
-    object ("calculating", then "succeeded" or "failed"). On preview failure,
-    "preview.messages" lists calculation messages (severity, code, message); on
-    approval failure, "approval.error_code" names the failure.
+    object ("calculating", then "succeeded" or "failed"). "totals" is null until
+    a preview has calculated it, which can be while "preview.status" is still
+    "calculating". On preview failure, "preview.messages" lists calculation
+    messages (severity, code, message); on approval failure,
+    "approval.error_code" names the failure.
 
     Args:
         correction_id: The Check correction ID (e.g. "cor_xxxxx").
@@ -356,8 +358,10 @@ async def preview_correction(ctx: Ctx, correction_id: str) -> dict:
     """Price a draft correction without moving money.
 
     Runs in the background: poll get_correction until "preview.status" is
-    "succeeded" (the correction's "totals" then hold the exact amounts approval
-    will move) or "failed" (see "preview.messages" on get_correction).
+    "succeeded" or "failed" (see "preview.messages" on get_correction). The
+    correction's "totals" hold the exact amounts approval will move, and can be
+    reviewed as soon as they are not null, even while "preview.status" is still
+    "calculating". approve_correction needs "succeeded".
 
     Args:
         correction_id: The Check correction ID.
@@ -368,6 +372,7 @@ async def preview_correction(ctx: Ctx, correction_id: str) -> dict:
 async def approve_correction(ctx: Ctx, correction_id: str) -> dict:
     """Approve a draft correction, committing its payroll changes and moving money.
 
+    Needs "preview.status" to be "succeeded"; "totals" being set is not enough.
     Runs in the background: poll get_correction until "approval.status" is
     "succeeded" or "failed". If the amounts changed since the last preview,
     approval fails with "fulfillment_changed" and the correction's "totals" show
@@ -444,7 +449,7 @@ async def simulate_correction_fail_funding(ctx: Ctx, correction_id: str) -> dict
 async def get_correction_receipt(ctx: Ctx, correction_id: str) -> dict:
     """Get the tax rollup for a previewed correction.
 
-    Available only after preview_correction succeeds. Returns totals and one
+    Available once the correction's "totals" is not null. Returns totals and one
     entry per tax the correction moved, with each operation split into check
     and company amounts. Does not return a file URL; use
     get_correction_receipt_download for a PDF link.
@@ -458,8 +463,9 @@ async def get_correction_receipt(ctx: Ctx, correction_id: str) -> dict:
 async def get_correction_receipt_download(ctx: Ctx, correction_id: str) -> dict:
     """Get a short-lived presigned URL for the correction receipt PDF.
 
-    Available only after preview_correction succeeds. Each call mints a fresh
-    URL with download_url, content_type, and expires_at.
+    Available once the correction's "totals" is not null, unless its payrolls
+    have no tax liabilities. Returns 404 if the PDF is unavailable. Each call
+    mints a fresh URL with download_url, content_type, and expires_at.
 
     Args:
         correction_id: The Check correction ID.
@@ -491,13 +497,12 @@ async def _create_correction_report_run(
 async def create_correction_payroll_journal_run(ctx: Ctx, correction_id: str) -> dict:
     """Start a payroll journal report run for a previewed correction.
 
-    Available any time after preview_correction succeeds (get_correction
-    shows "preview.status" as "succeeded"); the report is optional and not a
-    step required before approve_correction. Reads the correction for its company,
-    then starts a report run covering the correction's payrolls. Poll
-    get_report_run until "status" is "completed", then call
-    download_report_run for the file. A run on a correction without a succeeded
-    preview ends "failed", and the report run gives no reason.
+    Available once get_correction shows "preview.status" as "succeeded", or
+    "preview" and "totals" both not null; otherwise the run ends "failed" with
+    no reason given. The report is optional and not a step required before
+    approve_correction. Reads the correction for its company, then starts a
+    report run covering the correction's payrolls. Poll get_report_run until
+    "status" is "completed", then call download_report_run for the file.
 
     Args:
         correction_id: The Check correction ID (e.g. "cor_xxxxx").
@@ -508,13 +513,12 @@ async def create_correction_payroll_journal_run(ctx: Ctx, correction_id: str) ->
 async def create_correction_payroll_summary_run(ctx: Ctx, correction_id: str) -> dict:
     """Start a payroll summary report run for a previewed correction.
 
-    Available any time after preview_correction succeeds (get_correction
-    shows "preview.status" as "succeeded"); the report is optional and not a
-    step required before approve_correction. Reads the correction for its company,
-    then starts a report run covering the correction's payrolls. Poll
-    get_report_run until "status" is "completed", then call
-    download_report_run for the file. A run on a correction without a succeeded
-    preview ends "failed", and the report run gives no reason.
+    Available once get_correction shows "preview.status" as "succeeded", or
+    "preview" and "totals" both not null; otherwise the run ends "failed" with
+    no reason given. The report is optional and not a step required before
+    approve_correction. Reads the correction for its company, then starts a
+    report run covering the correction's payrolls. Poll get_report_run until
+    "status" is "completed", then call download_report_run for the file.
 
     Args:
         correction_id: The Check correction ID (e.g. "cor_xxxxx").
