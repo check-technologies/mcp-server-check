@@ -356,8 +356,10 @@ async def preview_correction(ctx: Ctx, correction_id: str) -> dict:
     """Price a draft correction without moving money.
 
     Runs in the background: poll get_correction until "preview.status" is
-    "succeeded" (the correction's "totals" then hold the exact amounts approval
-    will move) or "failed" (see "preview.messages" on get_correction).
+    "succeeded" or "failed" (see "preview.messages" on failure). Once
+    get_correction shows non-null "totals", they hold the exact amounts
+    approval will move — this can happen while "preview.status" is still
+    "calculating", before tax document previews finish.
 
     Args:
         correction_id: The Check correction ID.
@@ -444,9 +446,12 @@ async def simulate_correction_fail_funding(ctx: Ctx, correction_id: str) -> dict
 async def get_correction_receipt(ctx: Ctx, correction_id: str) -> dict:
     """Get the tax rollup for a previewed correction.
 
-    Available only after preview_correction succeeds. Returns totals and one
-    entry per tax the correction moved, with each operation split into check
-    and company amounts. Does not return a file URL; use
+    Available once get_correction shows non-null "totals" (during or after
+    preview_correction, including while "preview.status" is "calculating").
+    Returns totals and one entry per tax the correction moved, with each
+    operation split into check and company amounts. Zeros when there is nothing
+    to fulfill. Before totals are calculated, the API returns
+    correction_not_previewed. Does not return a file URL; use
     get_correction_receipt_download for a PDF link.
 
     Args:
@@ -458,8 +463,10 @@ async def get_correction_receipt(ctx: Ctx, correction_id: str) -> dict:
 async def get_correction_receipt_download(ctx: Ctx, correction_id: str) -> dict:
     """Get a short-lived presigned URL for the correction receipt PDF.
 
-    Available only after preview_correction succeeds. Each call mints a fresh
-    URL with download_url, content_type, and expires_at.
+    Requires get_correction to show non-null "totals" and a generated receipt;
+    otherwise the API returns correction_not_previewed. A missing generated file
+    is 404. Each call mints a fresh URL with
+    download_url, content_type, and expires_at.
 
     Args:
         correction_id: The Check correction ID.

@@ -111,8 +111,10 @@ _TOOLSET_DESCRIPTIONS: dict[str, str] = {
         "Correct a company's past payrolls. Workflow: create_correction for the "
         "company and tax year → void_payroll and/or add_payroll_to_correction "
         "and/or add_external_payroll → "
-        "preview_correction and poll get_correction until preview.status is succeeded → "
-        "review totals (optionally, for the payroll journal or payroll summary, call "
+        "preview_correction and poll get_correction → once totals is non-null, "
+        'review totals (this can happen while preview.status is still "calculating") '
+        "→ wait for preview.status succeeded before approve (optionally, for the payroll "
+        "journal or payroll summary, call "
         "create_correction_payroll_journal_run or create_correction_payroll_summary_run, "
         "poll get_report_run until completed, then download_report_run) → "
         "approve_correction (moves money) and poll until approval.status "
