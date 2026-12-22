@@ -172,7 +172,7 @@ async def retry_payment(
     ctx: Ctx,
     payment_id: str,
     bank_account: str | None = None,
-    payment_type: Literal["ach", "instant", "wire"] | None = None,
+    payment_type: Literal["ach", "instant", "wire", "wire_drawdown"] | None = None,
 ) -> dict:
     """Retry a failed payment.
 
@@ -180,14 +180,17 @@ async def retry_payment(
     different bank account: add one for the worker (create_bank_account),
     then pass it as bank_account. Retrying without it fails with "Cannot retry
     a failed credit payment without a new bank account." A failed funding
-    debit can be retried as is, or as a wire with payment_type "wire" (not
-    together with bank_account).
+    debit can be retried as is, as a wire with payment_type "wire", or on a
+    wire drawdown payroll's funding payment with payment_type "wire_drawdown"
+    to resend the drawdown request. Do not pass bank_account together with
+    payment_type "wire" or "wire_drawdown".
 
     Args:
         payment_id: The Check payment ID (e.g. "pyt_xxxxx").
         bank_account: Bank account ID (e.g. "bnk_xxxxx") to send the retry to.
             Required for a failed credit; must belong to the same worker.
-        payment_type: Rail for the retry: "ach", "instant", or "wire".
+        payment_type: Rail for the retry: "ach", "instant", "wire", or
+            "wire_drawdown".
     """
     return await check_api_post(
         ctx,
