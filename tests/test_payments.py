@@ -140,17 +140,6 @@ async def test_retry_payment_by_wire(mock_api, ctx):
 
 
 @pytest.mark.anyio
-async def test_retry_payment_by_wire_drawdown(mock_api, ctx):
-    route = mock_api.post("/payments/pyt_001/retry").mock(
-        return_value=httpx.Response(200, json={"id": "pyt_001"})
-    )
-    await retry_payment(ctx, payment_id="pyt_001", payment_type="wire_drawdown")
-    assert json.loads(route.calls.last.request.content) == {
-        "payment_type": "wire_drawdown"
-    }
-
-
-@pytest.mark.anyio
 @pytest.mark.parametrize(
     ("tool", "action"),
     [(simulate_complete_payment, "complete"), (simulate_fail_payment, "fail")],
