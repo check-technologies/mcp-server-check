@@ -8,6 +8,7 @@ import httpx
 import pytest
 
 from mcp_server_check.tools.platform import (
+    authorize_integration_partner,
     create_communication,
     create_company_group,
     delete_company_group,
@@ -16,12 +17,15 @@ from mcp_server_check.tools.platform import (
     update_company_group,
     get_accounting_mappings,
     get_applied_for_ids_report,
+    get_integration_partner,
+    get_integration_permission,
     get_user,
     list_accounting_accounts,
     list_accounting_integrations,
     list_accounting_sync_attempts,
     list_communications,
     list_integration_accesses,
+    list_integration_partners,
     list_integration_permissions,
     list_notifications,
     list_requirements,
@@ -155,9 +159,53 @@ async def test_list_usage_records_with_filters(mock_api, ctx):
     assert req.url.params["period_start"] == "2026-01-01"
 
 
+# The Check API routes integration resources under /integrations/. The flat
+# /integration_* paths do not exist, so the API redirected them to its docs.
+
+
+@pytest.mark.anyio
+async def test_list_integration_partners(mock_api, ctx):
+    route = mock_api.get("/integrations/partners").mock(
+        return_value=httpx.Response(
+            200,
+            json={"next": None, "previous": None, "results": [{"id": "ipt_001"}]},
+        )
+    )
+    result = await list_integration_partners(ctx, limit=5)
+    assert result["results"] == [{"id": "ipt_001"}]
+    assert route.calls.last.request.url.params["limit"] == "5"
+
+
+@pytest.mark.anyio
+async def test_get_integration_partner(mock_api, ctx):
+    mock_api.get("/integrations/partners/ipt_001").mock(
+        return_value=httpx.Response(200, json={"id": "ipt_001"})
+    )
+    assert (await get_integration_partner(ctx, "ipt_001"))["id"] == "ipt_001"
+
+
+@pytest.mark.anyio
+async def test_authorize_integration_partner_puts(mock_api, ctx):
+    route = mock_api.put("/integrations/partners/ipt_001/authorize").mock(
+        return_value=httpx.Response(200, json={"id": "ia_001"})
+    )
+    data = {"company": "com_123", "integration_permission": "ip_001"}
+    result = await authorize_integration_partner(ctx, "ipt_001", data=data)
+    assert result["id"] == "ia_001"
+    assert json.loads(route.calls.last.request.content) == data
+
+
+@pytest.mark.anyio
+async def test_get_integration_permission(mock_api, ctx):
+    mock_api.get("/integrations/permissions/ip_001").mock(
+        return_value=httpx.Response(200, json={"id": "ip_001"})
+    )
+    assert (await get_integration_permission(ctx, "ip_001"))["id"] == "ip_001"
+
+
 @pytest.mark.anyio
 async def test_list_integration_permissions_with_filters(mock_api, ctx):
-    mock_api.get("/integration_permissions").mock(
+    mock_api.get("/integrations/permissions").mock(
         return_value=httpx.Response(
             200,
             json={"next": None, "previous": None, "results": [{"id": "ip_001"}]},
@@ -165,13 +213,13 @@ async def test_list_integration_permissions_with_filters(mock_api, ctx):
     )
     result = await list_integration_permissions(ctx, integration_partner="ipt_123")
     assert result["results"] == [{"id": "ip_001"}]
-    req = mock_api.get("/integration_permissions").calls.last.request
+    req = mock_api.get("/integrations/permissions").calls.last.request
     assert req.url.params["integration_partner"] == "ipt_123"
 
 
 @pytest.mark.anyio
 async def test_list_integration_accesses_with_filters(mock_api, ctx):
-    mock_api.get("/integration_accesses").mock(
+    mock_api.get("/integrations/accesses").mock(
         return_value=httpx.Response(
             200,
             json={"next": None, "previous": None, "results": [{"id": "ia_001"}]},
@@ -179,7 +227,7 @@ async def test_list_integration_accesses_with_filters(mock_api, ctx):
     )
     result = await list_integration_accesses(ctx, company="com_123")
     assert result["results"] == [{"id": "ia_001"}]
-    req = mock_api.get("/integration_accesses").calls.last.request
+    req = mock_api.get("/integrations/accesses").calls.last.request
     assert req.url.params["company"] == "com_123"
 
 

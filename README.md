@@ -676,7 +676,7 @@ Console users, notifications, communications, usage, integrations, accounting, c
 | **Integrations** | | |
 | `list_integration_partners` | GET | List integration partners |
 | `get_integration_partner` | GET | Get a specific integration partner |
-| `authorize_integration_partner` | POST | Authorize an integration partner |
+| `authorize_integration_partner` | PUT | Authorize an integration partner |
 | `list_integration_permissions` | GET | List integration permissions |
 | `get_integration_permission` | GET | Get a specific permission |
 | `list_integration_accesses` | GET | List integration accesses |
