@@ -65,6 +65,9 @@ _WRITE_KEYWORDS = (
     "reverse_",
     "start_implementation",
     "cancel_implementation",
+    "start_preview_",
+    # Async preview on external payrolls (and future payroll preview starters).
+    "start_preview_",
     # request_embedded_setup, request_tax_package: both POST and create state.
     "request_",
     "ping_",
