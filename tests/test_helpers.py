@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
+from email.utils import format_datetime
+
 import httpx
 import pytest
 
@@ -16,7 +19,10 @@ from mcp_server_check.helpers import (
     check_api_post,
     check_api_put,
     code_mode_full_records,
+    format_wait,
     merge_metadata_filter_params,
+    parse_retry_after,
+    rate_limit_hint,
     shape_payroll,
     shape_payroll_page,
     with_next_cursor,
@@ -229,6 +235,59 @@ async def test_http_error_returns_error_dict(mock_api, ctx):
     assert result["error"] is True
     assert result["status_code"] == 422
     assert result["detail"] == {"detail": "Validation error"}
+
+
+@pytest.mark.anyio
+async def test_throttled_call_carries_retry_after_and_a_hint(mock_api, ctx):
+    """A 429's Retry-After reaches the payload, so run_tool callers (which
+    get no retries) and code mode both know how long the limit lasts."""
+    mock_api.get("/reports").mock(
+        return_value=httpx.Response(
+            429,
+            headers={"Retry-After": "1440"},
+            json={"error": {"message": "Request was throttled."}},
+        )
+    )
+    result = await check_api_get(ctx, api_path("reports"))
+    assert result["status_code"] == 429
+    assert result["retry_after_secs"] == 1440
+    assert "rate limit for this user is exhausted" in result["hint"]
+    assert "1440 seconds (24 minutes)" in result["hint"]
+
+
+@pytest.mark.anyio
+async def test_throttled_call_without_retry_after_is_unchanged(mock_api, ctx):
+    mock_api.get("/reports").mock(
+        return_value=httpx.Response(429, json={"error": {"message": "Slow down."}})
+    )
+    result = await check_api_get(ctx, api_path("reports"))
+    assert result == {
+        "error": True,
+        "status_code": 429,
+        "detail": {"error": {"message": "Slow down."}},
+    }
+
+
+def test_parse_retry_after():
+    later = format_datetime(
+        datetime.now(timezone.utc) + timedelta(seconds=120), usegmt=True
+    )
+    assert parse_retry_after("30") == 30.0
+    assert parse_retry_after(" 1.5 ") == 1.5
+    assert parse_retry_after("-3") == 0.0
+    assert parse_retry_after(None) is None
+    assert parse_retry_after("soon") is None
+    assert 100 < parse_retry_after(later) <= 120
+
+
+def test_rate_limit_hint_tells_a_burst_from_an_exhausted_limit():
+    assert rate_limit_hint(2) == (
+        "The Check API throttled this call. Retry it after about 2 seconds."
+    )
+    assert "exhausted" in rate_limit_hint(600)
+    assert "600 seconds (10 minutes)" in rate_limit_hint(600)
+    assert format_wait(45, minutes=True) == "45 seconds (under a minute)"
+    assert format_wait(90) == "90 seconds (1.5 minutes)"
 
 
 @pytest.mark.anyio
