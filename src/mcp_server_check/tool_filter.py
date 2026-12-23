@@ -44,6 +44,13 @@ TOOLSETS: frozenset[str] = frozenset(
 # corrections API went GA; the opt-in machinery stays for the next piloted API.
 PREVIEW_TOOLSETS: frozenset[str] = frozenset()
 
+# Toolsets that have left preview and are now shown to everyone. Connector
+# URLs and client configs still send these names (corrections went GA on
+# 2026-10-27, but claude.ai connectors still pass preview_toolsets=corrections),
+# so they are accepted as a no-op rather than warned about as unknown. When a
+# toolset leaves PREVIEW_TOOLSETS, add it here.
+RETIRED_PREVIEW_TOOLSETS: frozenset[str] = frozenset({"corrections"})
+
 _WRITE_PREFIXES = (
     "create_",
     "update_",
@@ -244,12 +251,20 @@ class ToolFilter:
                     "Ignoring unknown toolset(s): %s", ", ".join(sorted(invalid))
                 )
                 object.__setattr__(self, "toolsets", self.toolsets & TOOLSETS)
-        invalid_preview = self.preview_toolsets - PREVIEW_TOOLSETS
-        if invalid_preview:
-            logger.warning(
-                "Ignoring unknown preview toolset(s): %s",
-                ", ".join(sorted(invalid_preview)),
-            )
+        not_in_preview = self.preview_toolsets - PREVIEW_TOOLSETS
+        if not_in_preview:
+            retired = not_in_preview & RETIRED_PREVIEW_TOOLSETS
+            if retired:
+                logger.debug(
+                    "Ignoring retired preview toolset(s), now shown by default: %s",
+                    ", ".join(sorted(retired)),
+                )
+            unknown = not_in_preview - RETIRED_PREVIEW_TOOLSETS
+            if unknown:
+                logger.warning(
+                    "Ignoring unknown preview toolset(s): %s",
+                    ", ".join(sorted(unknown)),
+                )
             object.__setattr__(
                 self, "preview_toolsets", self.preview_toolsets & PREVIEW_TOOLSETS
             )

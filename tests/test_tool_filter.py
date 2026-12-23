@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 from dataclasses import replace
 from unittest import mock
@@ -9,6 +10,7 @@ from unittest import mock
 import pytest
 from mcp_server_check.tool_filter import (
     PREVIEW_TOOLSETS,
+    RETIRED_PREVIEW_TOOLSETS,
     TOOLSETS,
     ToolFilter,
     is_destructive_tool,
@@ -412,6 +414,35 @@ class TestPreviewToolsets:
         header = ToolFilter(preview_toolsets=frozenset({"corrections"}))
         merged = env.merge(header)
         assert merged.is_tool_allowed("list_corrections", "corrections") is False
+
+
+class TestRetiredPreviewToolsets:
+    """Names that left preview are accepted quietly; old connector URLs send them."""
+
+    def test_corrections_is_retired(self):
+        assert "corrections" in RETIRED_PREVIEW_TOOLSETS
+        assert not RETIRED_PREVIEW_TOOLSETS & PREVIEW_TOOLSETS
+        assert RETIRED_PREVIEW_TOOLSETS <= TOOLSETS
+
+    def test_retired_name_is_stripped_without_warning(self, caplog):
+        with caplog.at_level(logging.DEBUG, logger="mcp_server_check.tool_filter"):
+            tf = ToolFilter(preview_toolsets=frozenset({"corrections"}))
+        assert tf.preview_toolsets == frozenset()
+        assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+        assert "corrections" in caplog.text
+
+    def test_retired_name_leaves_its_tools_visible(self):
+        tf = ToolFilter.from_query_params({"preview_toolsets": "corrections"})
+        assert tf.is_toolset_allowed("corrections") is True
+        assert tf.is_tool_allowed("list_corrections", "corrections") is True
+        assert tf.is_tool_allowed("approve_correction", "corrections") is True
+
+    def test_unknown_name_still_warns(self, caplog):
+        with caplog.at_level(logging.WARNING, logger="mcp_server_check.tool_filter"):
+            tf = ToolFilter(preview_toolsets=frozenset({"corrections", "bogus"}))
+        assert tf.preview_toolsets == frozenset()
+        [record] = caplog.records
+        assert record.getMessage() == "Ignoring unknown preview toolset(s): bogus"
 
 
 def test_exclude_destructive_for_correction_tools():
