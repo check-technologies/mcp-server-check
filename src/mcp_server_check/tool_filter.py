@@ -79,7 +79,8 @@ _WRITE_KEYWORDS = (
 )
 # Writes whose names read like reads: preview_payroll is a GET, but
 # preview_correction starts a dry run and changes the correction's state.
-_WRITE_EXACT = frozenset({"preview_correction"})
+# start_external_payroll_preview POSTs to start an async preview on 2026-10-01+.
+_WRITE_EXACT = frozenset({"preview_correction", "start_external_payroll_preview"})
 
 # Tools that trigger irreversible real-world effects (deletion, approval, refunds).
 # CHECK_EXCLUDE_DESTRUCTIVE removes these from a deployment entirely.
