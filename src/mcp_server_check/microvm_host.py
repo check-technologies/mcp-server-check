@@ -21,7 +21,11 @@ from typing import Any
 import boto3
 from websockets.asyncio.client import connect
 
-from mcp_server_check.code_mode import ProgramFailed, timeout_detail
+from mcp_server_check.code_mode import (
+    ProgramFailed,
+    program_exception_name,
+    timeout_detail,
+)
 from mcp_server_check.microvm_runner import MAX_MESSAGE_BYTES, PORT, APIError
 
 logger = logging.getLogger(__name__)
@@ -159,7 +163,9 @@ async def execute(
     except asyncio.TimeoutError as e:
         raise ProgramFailed("timeout", timeout_detail(timeout)) from e
     except Exception as e:
-        raise ProgramFailed("sandbox_error", f"{type(e).__name__}: {e}") from e
+        raise ProgramFailed(
+            "sandbox_error", f"{type(e).__name__}: {e}", exception=type(e).__name__
+        ) from e
     finally:
         for task in answers:
             task.cancel()
@@ -172,4 +178,5 @@ async def execute(
         kind if kind in _RUNNER_FAILURES else "runtime_error",
         str(reply.get("detail", "")),
         logs,
+        exception=program_exception_name(reply.get("error_type")),
     )

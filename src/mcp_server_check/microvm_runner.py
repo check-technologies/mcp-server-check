@@ -170,6 +170,7 @@ async def run_program(ws, code: str, tools: list[str]) -> dict:
         return {
             "type": "failed",
             "kind": "syntax_error",
+            "error_type": type(e).__name__,
             "detail": detail,
             "logs": out.getvalue(),
         }
@@ -179,6 +180,9 @@ async def run_program(ws, code: str, tools: list[str]) -> dict:
         return {
             "type": "failed",
             "kind": "runtime_error",
+            # The class alone, apart from the traceback and its message, so
+            # the host can log what failed without logging what it said.
+            "error_type": type(e).__name__,
             "detail": _program_traceback(e),
             "logs": out.getvalue(),
         }

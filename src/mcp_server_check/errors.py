@@ -34,6 +34,11 @@ class CheckToolError(ToolError):
         return Failure.from_payload(self._payload)
 
 
+def invalid_arguments(message: str) -> CheckToolError:
+    """A call whose arguments could not be parsed or validated."""
+    return CheckToolError({"error": message, "kind": "invalid_arguments"})
+
+
 class CheckAPIError(CheckToolError):
     """Raised when a tool result reports a failed Check API call."""
 
@@ -78,6 +83,7 @@ class ResponseTooLargeError(CheckToolError):
             )
         payload: dict[str, Any] = {
             "error": True,
+            "kind": Failure.TOO_LARGE.value,
             Failure.TOO_LARGE.value: True,
             "detail": (
                 f"The {tool} result is {size} {unit}s, over the {limit}-{unit} "
@@ -85,6 +91,7 @@ class ResponseTooLargeError(CheckToolError):
             ),
             "size": size,
             "limit": limit,
+            "unit": unit,
         }
         if shape is not None:
             payload["shape"] = shape

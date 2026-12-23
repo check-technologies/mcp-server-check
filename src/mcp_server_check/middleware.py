@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, ClassVar
@@ -17,9 +18,11 @@ from mcp.types import CallToolRequestParams, CallToolResult, TextContent
 from mcp_server_check.errors import (
     CheckToolError,
     ResponseTooLargeError,
+    invalid_arguments,
     result_shape,
 )
-from mcp_server_check.recovery import Recovery, recovery
+from mcp_server_check.microvm_runner import api_error_type
+from mcp_server_check.recovery import Failure, Recovery, recovery
 
 logger = logging.getLogger(__name__)
 
@@ -42,11 +45,11 @@ class ToolCall:
             try:
                 arguments = json.loads(arguments)
             except json.JSONDecodeError as e:
-                raise CheckToolError({"error": f"Invalid JSON arguments: {e}"}) from e
+                raise invalid_arguments(f"Invalid JSON arguments: {e}") from e
             if not isinstance(arguments, dict):
-                raise CheckToolError({"error": "Arguments must be a JSON object"})
+                raise invalid_arguments("Arguments must be a JSON object")
         if not isinstance(arguments, dict):
-            raise CheckToolError({"error": "Arguments must be a JSON string or object"})
+            raise invalid_arguments("Arguments must be a JSON string or object")
         return cls(tool_name, arguments)
 
     @classmethod
@@ -348,28 +351,53 @@ def _page_of(data: dict[str, Any], kept: int) -> dict[str, Any]:
     return page
 
 
+# A failure payload without a kind, so a new unclassified path shows up in the
+# logs as itself rather than as null.
+UNCLASSIFIED = "unclassified"
+
+# An API error type as the Check API spells one (not_found, validation_error).
+_API_ERROR_TYPE = re.compile(r"[a-z][a-z0-9_]{0,63}")
+
+
 def _loggable(tool: str, payload: dict[str, Any]) -> dict[str, Any]:
     """The part of an error payload that is safe to log.
 
     A run_code failure carries the program's printed output, every call's
     arguments, and a traceback quoting the source, any of which can hold
     employee PII. Log its shape only; the client still gets the full payload.
+    The shape is the failure's kind; the class of the exception that ended
+    the program (a built-in name, APIError, or "other"); a too-large result's
+    size, limit and unit; and each call's tool, status, HTTP status and
+    Check API error type. Never a message, traceback, argument or output.
     """
     if tool != "run_code":
         return payload
     calls = []
     for call in payload.get("calls") or []:
         error = call.get("error")
+        error = error if isinstance(error, dict) else {}
+        error_type = api_error_type(error)
         calls.append(
             {
                 "tool": call.get("tool"),
                 "status": call.get("status"),
-                "status_code": error.get("status_code")
-                if isinstance(error, dict)
+                "status_code": error.get("status_code"),
+                "error_type": error_type
+                if error_type and _API_ERROR_TYPE.fullmatch(error_type)
                 else None,
             }
         )
-    return {"kind": payload.get("kind"), "calls": calls}
+    logged: dict[str, Any] = {"kind": payload.get("kind") or UNCLASSIFIED}
+    if isinstance(payload.get("exception"), str):
+        logged["exception"] = payload["exception"]
+    if logged["kind"] == Failure.TOO_LARGE.value:
+        for key in ("size", "limit"):
+            if isinstance(payload.get(key), int):
+                logged[key] = payload[key]
+        if payload.get("unit") in ("byte", "character"):
+            logged["unit"] = payload["unit"]
+    logged["calls"] = calls
+    return logged
 
 
 class ToolErrorLogMiddleware(Middleware):

@@ -23,7 +23,7 @@ from mcp_server_check.code_mode import (
     render_stubs,
     render_trace,
 )
-from mcp_server_check.errors import CheckToolError
+from mcp_server_check.errors import CheckToolError, invalid_arguments
 from mcp_server_check.helpers import CheckContext
 from mcp_server_check.middleware import (
     RecoveryMiddleware,
@@ -33,7 +33,11 @@ from mcp_server_check.middleware import (
     ToolErrorLogMiddleware,
 )
 from mcp_server_check.tool_filter import ToolFilter
-from mcp_server_check.tool_index import ToolIndex
+from mcp_server_check.tool_index import (
+    ToolIndex,
+    ToolUnavailableError,
+    UnknownToolError,
+)
 from mcp_server_check.tools import register_all
 
 DEFAULT_BASE_URL = "https://sandbox.checkhq.com"
@@ -451,8 +455,12 @@ def _setup_dynamic_mode(server: CheckMCP) -> None:
                 arguments=call.arguments,
                 tool_filter=tf,
             )
+        except UnknownToolError as e:
+            raise CheckToolError({"error": str(e), "kind": "unknown_tool"}) from e
+        except ToolUnavailableError as e:
+            raise CheckToolError({"error": str(e), "kind": "tool_unavailable"}) from e
         except (ValueError, ValidationError) as e:
-            raise CheckToolError({"error": str(e)}) from e
+            raise invalid_arguments(str(e)) from e
 
         return ToolResult(content=result.content)
 
