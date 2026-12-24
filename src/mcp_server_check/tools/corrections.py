@@ -64,8 +64,14 @@ async def get_correction(ctx: Ctx, correction_id: str) -> dict:
     Poll this after preview_correction or approve_correction: each runs in the
     background and reports progress on the correction's "preview" or "approval"
     object ("calculating", then "succeeded" or "failed"). On preview failure,
-    "preview.messages" lists calculation messages (severity, code, message); on
-    approval failure, "approval.error_code" names the failure.
+    "preview.messages" lists calculation messages (severity, code, message,
+    additional_context); on approval failure, "approval.error_code" names the
+    failure and "approval.messages" explains it in the same shape.
+
+    When a void or a payroll calculation caused an approval failure,
+    "additional_context.payroll" is the ID of the payroll on this correction
+    that caused it. At most 100 messages are listed, then one with code
+    "messages_not_listed" says how many were left out.
 
     Args:
         correction_id: The Check correction ID (e.g. "cor_xxxxx").
@@ -373,7 +379,11 @@ async def approve_correction(ctx: Ctx, correction_id: str) -> dict:
     Runs in the background: poll get_correction until "approval.status" is
     "succeeded" or "failed". If the amounts changed since the last preview,
     approval fails with "fulfillment_changed" and the correction's "totals" show
-    the new amounts to review before approving again. A correction that moves
+    the new amounts to review before approving again. If it fails with
+    "payroll_item_already_voided" or "payroll_not_voidable", remove that void
+    payroll with delete_payroll, preview again, then approve;
+    "approval.messages" names each void payroll to remove in
+    "additional_context.payroll" (see get_correction). A correction that moves
     money needs a settlement_date first (update_correction), or approval fails
     with "settlement_date_required".
 
