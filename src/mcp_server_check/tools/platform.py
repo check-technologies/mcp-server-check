@@ -20,6 +20,7 @@ from mcp_server_check.helpers import (
     check_api_list,
     check_api_patch,
     check_api_post,
+    check_api_put,
 )
 
 
@@ -236,7 +237,7 @@ async def list_integration_partners(
     """
     return await check_api_list(
         ctx,
-        api_path("integration_partners"),
+        api_path("integrations", "partners"),
         params=build_params(limit=limit, cursor=cursor),
     )
 
@@ -247,22 +248,24 @@ async def get_integration_partner(ctx: Ctx, partner_id: str) -> dict:
     Args:
         partner_id: The integration partner ID.
     """
-    return await check_api_get(ctx, api_path("integration_partners", partner_id))
+    return await check_api_get(ctx, api_path("integrations", "partners", partner_id))
 
 
 async def authorize_integration_partner(
     ctx: Ctx, partner_id: str, data: dict | None = None
 ) -> dict:
-    """Authorize an integration partner.
+    """Authorize an integration partner to access a company.
 
     Args:
         partner_id: The integration partner ID.
-        data: Authorization details.
+        data: Authorization details: company (the company ID) and
+            integration_permission (the integration permission ID), plus any
+            fields that permission requires.
     """
-    return await check_api_post(
+    return await check_api_put(
         ctx,
-        api_path("integration_partners", partner_id, "authorize"),
-        data=data,
+        api_path("integrations", "partners", partner_id, "authorize"),
+        data=data or {},
     )
 
 
@@ -281,7 +284,7 @@ async def list_integration_permissions(
     """
     return await check_api_list(
         ctx,
-        api_path("integration_permissions"),
+        api_path("integrations", "permissions"),
         params=build_params(
             limit=limit, cursor=cursor, integration_partner=integration_partner
         ),
@@ -294,7 +297,9 @@ async def get_integration_permission(ctx: Ctx, permission_id: str) -> dict:
     Args:
         permission_id: The integration permission ID.
     """
-    return await check_api_get(ctx, api_path("integration_permissions", permission_id))
+    return await check_api_get(
+        ctx, api_path("integrations", "permissions", permission_id)
+    )
 
 
 async def list_integration_accesses(
@@ -312,7 +317,7 @@ async def list_integration_accesses(
     """
     return await check_api_list(
         ctx,
-        api_path("integration_accesses"),
+        api_path("integrations", "accesses"),
         params=build_params(limit=limit, cursor=cursor, company=company),
     )
 
