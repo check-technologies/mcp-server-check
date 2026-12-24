@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from importlib.metadata import PackageNotFoundError, version
 from io import BytesIO
 from urllib.parse import parse_qs, unquote, urlparse
@@ -452,11 +454,17 @@ async def _check_api_request(
             error_body = e.response.json()
         except Exception:
             error_body = e.response.text
-        return {
+        payload = {
             "error": True,
             "status_code": e.response.status_code,
             "detail": error_body,
         }
+        if e.response.status_code == 429:
+            retry_after = parse_retry_after(e.response.headers.get("retry-after"))
+            if retry_after is not None:
+                payload["retry_after_secs"] = retry_after
+                payload["hint"] = rate_limit_hint(retry_after)
+        return payload
     except httpx.TimeoutException as e:
         # Surfaced separately so callers can offer an asynchronous alternative
         # instead of reporting an opaque transport error.
@@ -470,6 +478,60 @@ async def _check_api_request(
             "transport_error": type(e).__name__,
             "detail": str(e) or type(e).__name__,
         }
+
+
+def parse_retry_after(value: str | None) -> float | None:
+    """Seconds a Retry-After header asks to wait: delta-seconds or an HTTP date."""
+    if not value:
+        return None
+    value = value.strip()
+    try:
+        return max(0.0, float(value))
+    except ValueError:
+        pass
+    try:
+        when = parsedate_to_datetime(value)
+    except (TypeError, ValueError):
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    return max(0.0, (when - datetime.now(timezone.utc)).total_seconds())
+
+
+def format_wait(seconds: float, *, minutes: bool = False) -> str:
+    """A wait in seconds, with minutes past one minute or when asked.
+
+    "1440 seconds (24 minutes)", "45 seconds", or with minutes=True
+    "45 seconds (under a minute)".
+    """
+    whole = max(0, round(seconds))
+    text = f"{whole} second{'' if whole == 1 else 's'}"
+    if whole >= 60:
+        count = round(whole / 60, 1)
+        text += f" ({count:g} minute{'' if count == 1 else 's'})"
+    elif minutes:
+        text += " (under a minute)"
+    return text
+
+
+# A throttled call asked to wait at least this long has met the per-user
+# request limit, not a momentary burst limit.
+RATE_LIMIT_EXHAUSTED_SECS = 60.0
+
+
+def rate_limit_hint(retry_after: float) -> str:
+    """Advice for a throttled (429) call whose wait the API named."""
+    if retry_after < RATE_LIMIT_EXHAUSTED_SECS:
+        return (
+            "The Check API throttled this call. Retry it after about "
+            f"{format_wait(retry_after)}."
+        )
+    return (
+        "The Check API rate limit for this user is exhausted. It accepts "
+        f"requests again in about {format_wait(retry_after)}. Calls made "
+        "before then are throttled too, so do not retry or repeat them until "
+        "then; tell the user when the limit resets."
+    )
 
 
 def _unavailable(response: httpx.Response) -> dict:

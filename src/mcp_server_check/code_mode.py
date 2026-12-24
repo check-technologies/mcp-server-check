@@ -31,7 +31,7 @@ from typing_extensions import is_typeddict
 
 from mcp_server_check import types as check_types
 from mcp_server_check.errors import CheckToolError
-from mcp_server_check.helpers import code_mode_full_records
+from mcp_server_check.helpers import code_mode_full_records, format_wait
 from mcp_server_check.microvm_runner import APIError
 from mcp_server_check.middleware import ResultBudgetMiddleware
 from mcp_server_check.tool_filter import PREVIEW_TOOLSETS, ToolFilter
@@ -58,8 +58,13 @@ One uncaught failure ends the whole program and throws away every other
 call's result. To keep a batch going, wrap the one call that may fail in
 try/except {MODULE_NAME}.APIError, or use asyncio.gather(...,
 return_exceptions=True) and check isinstance(r, Exception) per result.
-Throttled calls, and reads whose connection dropped, are retried for you. List
-results carry "results",
+Throttled calls, and reads whose connection dropped, are retried for you,
+as long as the wait fits in the program's time budget. A call throttled for
+longer, because the user's Check API rate limit is exhausted, raises
+{MODULE_NAME}.APIError with status_code 429 at once, and so does every call
+after it in the program; catch it to return what the program already has,
+and start no new program making the same calls until the time its .detail
+names. List results carry "results",
 "result_count" and "next_cursor"; pass the cursor back to page. Write tools
 are marked below and must be named in run_code's `writes` argument before a
 program can call them.
@@ -72,7 +77,7 @@ names the path; single-record tools (get_*, update_*, delete_*) take
 Make the answer the program's last expression; the server serializes it.
 Programs run in CPython 3.13 with the standard library and no third-party
 packages. The server already caps concurrent calls and retries throttled
-ones, so do not throttle.
+ones that can wait, so do not throttle.
 
 Read fields defensively. Use record.get("field") for any field you have not
 already seen in a result from this session: a response can omit a field a
@@ -621,6 +626,18 @@ CallListener = Callable[[CallRecord, int], Awaitable[None]]
 
 
 _THROTTLE_HINT = re.compile(r"available in (\d+(?:\.\d+)?) second")
+# The kind of a call failed for a throttle it could not wait out, and of a
+# program that died of one.
+RATE_LIMITED = "rate_limited"
+# The last line of a traceback for a check.APIError of that kind the program
+# did not catch.
+_UNCAUGHT_RATE_LIMIT = re.compile(
+    rf'^(?:{MODULE_NAME}\.)?APIError: .*"kind": "{RATE_LIMITED}"'
+)
+# Seconds before a program's time budget runs out after which a throttled
+# call no longer waits; at most this share of the budget.
+_DEADLINE_MARGIN_SECS = 2.0
+_DEADLINE_MARGIN_SHARE = 0.1
 _MISSING_MEMBER = re.compile(r"module '" + MODULE_NAME + r"' has no attribute '(\w+)'")
 _UNDEFINED_NAME = re.compile(r"NameError: name '(\w+)' is not defined")
 # The last line of a traceback for a check.APIError the program did not catch.
@@ -858,6 +875,24 @@ def unawaited_coroutines(code: str) -> list[str]:
     return [name for name in defined if name not in called]
 
 
+RATE_LIMITED_HINT = (
+    "The program ended on the Check API rate limit, which is exhausted for "
+    "this user. Do not rerun it or start new programs that make the same "
+    "calls until the time in the detail; they will be throttled too. Wrap "
+    f"each call in try/except {MODULE_NAME}.APIError (status_code 429) to "
+    "return the results a program already has."
+)
+
+
+def died_of_rate_limit(detail: str) -> bool:
+    """Whether a traceback ends in an uncaught rate-limit check.APIError.
+
+    A program that caught it and died of something else did not.
+    """
+    lines = detail.strip().splitlines()
+    return bool(lines) and bool(_UNCAUGHT_RATE_LIMIT.match(lines[-1]))
+
+
 def sandbox_hint(detail: str) -> str | None:
     """Advice for a failure caused by a known limit of code mode."""
     for pattern, hint in _HINTS:
@@ -884,16 +919,59 @@ def _is_transient(payload: dict[str, Any], *, is_write: bool) -> bool:
     return bool(payload.get("transport_error")) and not is_write
 
 
+def _throttle_wait(payload: dict[str, Any]) -> float | None:
+    """Seconds a throttled call's response asked to wait, if it named any.
+
+    The body's "Expected available in N second" and the Retry-After header
+    (retry_after_secs, see helpers) can both name one; the longer wins.
+    """
+    waits: list[float] = []
+    match = _THROTTLE_HINT.search(json.dumps(payload.get("detail")))
+    if match:
+        waits.append(float(match.group(1)))
+    header = payload.get("retry_after_secs")
+    if isinstance(header, (int, float)) and not isinstance(header, bool):
+        waits.append(float(header))
+    return max(waits) if waits else None
+
+
 def _retry_delay(payload: dict[str, Any], attempt: int) -> float:
     """Seconds to wait before retrying a throttled call.
 
-    Honors the wait the Check API names ("Expected available in N second"),
-    otherwise backs off exponentially from one second; jitter spreads a
-    gather's retries apart.
+    Honors the wait the Check API names (see _throttle_wait), otherwise backs
+    off exponentially from one second; jitter spreads a gather's retries apart.
     """
-    match = _THROTTLE_HINT.search(json.dumps(payload.get("detail")))
-    base = float(match.group(1)) if match else float(min(2**attempt, 8))
+    named = _throttle_wait(payload)
+    base = named if named is not None else float(min(2**attempt, 8))
     return base + random.uniform(0, 0.25 * base)
+
+
+def program_deadline(started: float, timeout_secs: float) -> float:
+    """The monotonic time after which a program's throttled calls stop waiting.
+
+    A little before the time budget runs out, so a call that fails instead of
+    waiting reaches the program while it can still return what it has.
+    """
+    margin = min(_DEADLINE_MARGIN_SECS, timeout_secs * _DEADLINE_MARGIN_SHARE)
+    return started + timeout_secs - margin
+
+
+def rate_limit_detail(retry_after: float, timeout_secs: float | None) -> str:
+    """The detail of a call failed for a throttle it could not wait out."""
+    budget = (
+        f"this program's {timeout_secs:g}-second time budget"
+        if timeout_secs
+        else "this program's time budget"
+    )
+    return (
+        "The Check API rate limit is exhausted for this user. It accepts "
+        f"requests again in about {format_wait(retry_after, minutes=True)}, "
+        f"after {budget} runs out, so this call failed instead of waiting, "
+        "and the program's other calls fail the same way. Do not start new "
+        "programs that make the same calls until then: they will be "
+        "throttled too. Return the results already fetched and tell the "
+        "user when the limit resets."
+    )
 
 
 @dataclass
@@ -910,18 +988,80 @@ class ProgramRun:
     # pauses every call of the program, so a gather stops hammering the API
     # the moment it says to wait instead of each call finding out for itself.
     resume_at: float = 0.0
+    # Monotonic time after which a throttled call no longer waits (see
+    # program_deadline), and the time budget it comes from, for the message.
+    # None: wait as long as the API asks.
+    deadline: float | None = None
+    timeout_secs: float | None = None
+    # Set when a throttle's wait would end past the deadline: until then
+    # every call of the program fails at once instead of waiting.
+    rate_limited_until: float | None = None
+    _rate_limited: asyncio.Event = field(default_factory=asyncio.Event)
     # The tasks running host calls, so calls still in flight when the program
     # ends can be cancelled rather than left to finish in the background.
     tasks: set[asyncio.Task[Any]] = field(default_factory=set)
     closed: bool = False
 
     def throttle(self, delay: float) -> None:
-        self.resume_at = max(self.resume_at, time.monotonic() + delay)
+        now = time.monotonic()
+        if self.deadline is not None:
+            # A jittered retry never sleeps past the deadline.
+            delay = min(delay, max(0.0, self.deadline - now))
+        self.resume_at = max(self.resume_at, now + delay)
+
+    def can_wait(self, wait: float) -> bool:
+        """Whether a wait of this many seconds ends before the deadline."""
+        return self.deadline is None or time.monotonic() + wait <= self.deadline
+
+    def exhaust(self, wait: float) -> CheckToolError:
+        """Stop waiting out a throttle that ends past the deadline.
+
+        Every call waiting for the window, and every call made later, fails
+        with the returned error until the wait is over.
+        """
+        until = time.monotonic() + wait
+        self.rate_limited_until = max(self.rate_limited_until or 0.0, until)
+        self._rate_limited.set()
+        return self._rate_limit_error(until - time.monotonic())
+
+    def rate_limit_error(self) -> CheckToolError | None:
+        """The error a call fails with while the rate limit is exhausted."""
+        if self.rate_limited_until is None:
+            return None
+        left = self.rate_limited_until - time.monotonic()
+        if left <= 0:
+            self.rate_limited_until = None
+            self._rate_limited.clear()
+            return None
+        return self._rate_limit_error(left)
+
+    def _rate_limit_error(self, left: float) -> CheckToolError:
+        return CheckToolError(
+            {
+                "error": True,
+                "status_code": 429,
+                "kind": RATE_LIMITED,
+                "retry_after_secs": round(left),
+                "detail": rate_limit_detail(left, self.timeout_secs),
+            }
+        )
 
     async def wait_for_window(self) -> None:
-        """Sleep until the program may send a call again."""
-        while (delay := self.resume_at - time.monotonic()) > 0:
-            await asyncio.sleep(delay)
+        """Sleep until the program may send a call again.
+
+        Raises the rate-limit error at once, even mid-sleep, once a throttle
+        too long to wait out has been seen.
+        """
+        while True:
+            if error := self.rate_limit_error():
+                raise error
+            delay = self.resume_at - time.monotonic()
+            if delay <= 0:
+                return
+            try:
+                await asyncio.wait_for(self._rate_limited.wait(), delay)
+            except asyncio.TimeoutError:
+                pass
 
     def close(self) -> None:
         """Stop reporting calls and cancel those still in flight."""
@@ -1140,10 +1280,18 @@ class CodeRunner:
                         # the semaphore puts the call at the back of the
                         # queue behind calls that have not had a turn.
                         if (
-                            not _is_transient(e.payload, is_write=entry.is_write)
+                            e.payload.get("kind") == RATE_LIMITED
+                            or not _is_transient(e.payload, is_write=entry.is_write)
                             or record.retries >= max_retries
                         ):
                             raise
+                        if _is_throttled(e.payload):
+                            # A wait the program cannot sit out would only
+                            # end in a timeout that throws every result
+                            # away; fail now so the program can keep them.
+                            wait = _throttle_wait(e.payload)
+                            if wait is not None and not run.can_wait(wait):
+                                raise run.exhaust(wait) from e
                         delay = _retry_delay(e.payload, record.retries)
                         record.retries += 1
                         if _is_throttled(e.payload):
@@ -1206,6 +1354,8 @@ class CodeRunner:
         }
         async with self._programs:
             started = time.monotonic()
+            program.deadline = program_deadline(started, self._settings.timeout_secs)
+            program.timeout_secs = self._settings.timeout_secs
             try:
                 value, logs = await _microvm().execute(
                     code,
@@ -1217,12 +1367,19 @@ class CodeRunner:
                 notes = missing_member_notes(
                     [e.detail], self._index.entries, tool_filter, writes
                 ) + api_error_notes([e.detail])
+                kind, hint = e.kind, sandbox_hint(e.detail)
+                if (
+                    kind == "runtime_error"
+                    and program.rate_limited_until is not None
+                    and died_of_rate_limit(e.detail)
+                ):
+                    kind, hint = RATE_LIMITED, RATE_LIMITED_HINT
                 raise _program_failure(
-                    e.kind,
+                    kind,
                     "\n".join([e.detail, *notes]),
                     e.logs,
                     program.calls,
-                    sandbox_hint(e.detail),
+                    hint,
                     self._settings.max_result_chars,
                 ) from e
             finally:

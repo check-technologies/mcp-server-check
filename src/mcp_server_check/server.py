@@ -139,11 +139,15 @@ record, in the same program as the lookup that found the id.
 and .type; wrap the one call that may fail in try/except check.APIError, or \
 gather with return_exceptions=True, so one 404 does not end the program and \
 discard every other call's result. Throttled calls, and reads whose \
-connection dropped, are retried for you.
+connection dropped, are retried for you when the wait fits in the program's \
+time budget. When the user's Check API rate limit is exhausted, calls raise \
+check.APIError with status_code 429 at once and the detail says when the \
+limit resets; do not start new programs making the same calls before then.
 - Make the answer the program's last expression and let the server serialize \
 it; do not json.dumps or print it. Programs run in CPython 3.13 with the \
 standard library and no third-party packages. Do not throttle or time out \
-calls yourself; the server caps concurrent calls and retries throttled ones.
+calls yourself; the server caps concurrent calls and retries throttled ones \
+that can wait.
 - Write tools (create_*, update_*, approve_*, ...) are absent from `check` \
 unless named in run_code's writes argument. Confirm with the user before \
 running a program that declares writes, and keep reads and writes in separate \

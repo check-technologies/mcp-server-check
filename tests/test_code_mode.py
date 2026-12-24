@@ -2009,6 +2009,189 @@ async def test_run_code_gives_up_after_max_retries(mock_api, monkeypatch):
     assert mock_api.calls.call_count == 2
 
 
+# The per-user limit spent: the API asks for a wait far past any budget.
+EXHAUSTED = httpx.Response(
+    429,
+    json={
+        "error": {
+            "type": "throttled",
+            "message": "Request was throttled. Expected available in 1440 seconds.",
+        }
+    },
+)
+
+
+def test_program_deadline_leaves_a_margin():
+    from mcp_server_check.code_mode import program_deadline
+
+    assert program_deadline(100.0, 25.0) == 123.0
+    # A short budget keeps most of itself.
+    assert program_deadline(100.0, 5.0) == pytest.approx(104.5)
+
+
+@pytest.mark.anyio
+async def test_run_code_still_waits_out_a_short_retry_after(mock_api, code_server):
+    """A wait that fits in the budget is retried, here named only by the
+    Retry-After header."""
+    mock_api.get("/companies/com_1").mock(
+        side_effect=[
+            httpx.Response(429, headers={"Retry-After": "0"}, json={"error": {}}),
+            httpx.Response(200, json={"id": "com_1"}),
+        ]
+    )
+    is_error, payload = await _run(
+        code_server, '(await check.get_company(company_id="com_1"))["id"]'
+    )
+    assert not is_error, payload
+    assert payload["result"] == "com_1"
+    assert payload["calls"][0]["retries"] == 1
+
+
+@pytest.mark.anyio
+async def test_run_code_fails_fast_when_the_rate_limit_outlasts_the_budget(
+    mock_api, code_server
+):
+    from mcp_server_check.code_mode import RATE_LIMITED_HINT
+
+    mock_api.get("/companies/com_1").mock(return_value=EXHAUSTED)
+    started = time.monotonic()
+    is_error, payload = await _run(
+        code_server, 'await check.get_company(company_id="com_1")'
+    )
+    assert time.monotonic() - started < 5
+    assert is_error
+    # Not a runtime_error or a timeout: the logs and the agent can tell.
+    assert payload["kind"] == "rate_limited"
+    assert payload["hint"] == RATE_LIMITED_HINT
+    call = payload["calls"][0]
+    assert call["status"] == "error"
+    assert "retries" not in call
+    error = call["error"]
+    assert error["status_code"] == 429
+    assert error["kind"] == "rate_limited"
+    assert 1430 <= error["retry_after_secs"] <= 1440
+    assert "rate limit is exhausted for this user" in error["detail"]
+    assert "(24 minutes)" in error["detail"]
+    assert "20-second time budget" in error["detail"]
+    assert "Do not start new programs that make the same calls" in error["detail"]
+    # Sent once, not retried into the limit.
+    assert mock_api.calls.call_count == 1
+
+
+@pytest.mark.anyio
+async def test_run_code_program_can_catch_the_rate_limit_and_keep_results(
+    mock_api, code_server
+):
+    """Once the limit is spent, later calls fail at once without being sent,
+    and a program that catches check.APIError keeps what it already has."""
+    mock_api.get("/companies/com_1").mock(
+        return_value=httpx.Response(200, json={"id": "com_1"})
+    )
+    mock_api.get("/companies/com_2").mock(
+        return_value=httpx.Response(
+            429,
+            headers={"Retry-After": "1440"},
+            json={"error": {"message": "Request was throttled."}},
+        )
+    )
+    com_3 = mock_api.get("/companies/com_3").mock(
+        return_value=httpx.Response(200, json={"id": "com_3"})
+    )
+    code = """
+out = {}
+for cid in ["com_1", "com_2", "com_3"]:
+    try:
+        out[cid] = (await check.get_company(company_id=cid))["id"]
+    except check.APIError as e:
+        out[cid] = [e.status_code, e.payload["kind"], "minutes" in e.detail]
+out
+"""
+    is_error, payload = await _run(code_server, code)
+    assert not is_error, payload
+    assert payload["result"] == {
+        "com_1": "com_1",
+        "com_2": [429, "rate_limited", True],
+        "com_3": [429, "rate_limited", True],
+    }
+    assert not com_3.called
+    assert [c["status"] for c in payload["calls"]] == ["ok", "error", "error"]
+
+
+@pytest.mark.anyio
+async def test_run_code_calls_waiting_on_the_window_fail_fast_too(
+    mock_api, monkeypatch
+):
+    """A call sleeping out a short throttle wakes and fails as soon as another
+    call finds the limit exhausted, instead of sleeping on."""
+    monkeypatch.setenv("CHECK_API_KEY", "test-key")
+    monkeypatch.setenv("CHECK_CODE_MODE", "1")
+    monkeypatch.setenv("CHECK_CODE_TIMEOUT_SECS", "20")
+
+    # Both calls are sent before either answers: com_1 is throttled briefly
+    # first, and com_2 then finds the limit spent while com_1 sleeps.
+    async def throttled_briefly(request):
+        await asyncio.sleep(0.2)
+        return httpx.Response(
+            429, json={"error": {"message": "Expected available in 5 seconds."}}
+        )
+
+    async def exhausted_later(request):
+        await asyncio.sleep(0.6)
+        return EXHAUSTED
+
+    mock_api.get("/companies/com_1").mock(side_effect=throttled_briefly)
+    mock_api.get("/companies/com_2").mock(side_effect=exhausted_later)
+    server = CheckMCP("Test Code", lifespan=lifespan)
+    setup_tools(server)
+    code = """
+import asyncio
+rs = await asyncio.gather(
+    check.get_company(company_id="com_1"),
+    check.get_company(company_id="com_2"),
+    return_exceptions=True,
+)
+[[type(r).__name__, r.status_code, r.payload["kind"]] for r in rs]
+"""
+    started = time.monotonic()
+    is_error, payload = await _run(server, code)
+    assert not is_error, payload
+    # com_1 would otherwise have slept its 5 seconds before failing.
+    assert time.monotonic() - started < 3
+    assert payload["result"] == [
+        ["APIError", 429, "rate_limited"],
+        ["APIError", 429, "rate_limited"],
+    ]
+    assert [c.get("retries", 0) for c in payload["calls"]] == [1, 0]
+    assert mock_api.calls.call_count == 2
+
+
+@pytest.mark.anyio
+async def test_run_code_caught_rate_limit_then_other_error_is_runtime_error(
+    mock_api, code_server
+):
+    mock_api.get("/companies/com_1").mock(return_value=EXHAUSTED)
+    code = """
+try:
+    await check.get_company(company_id="com_1")
+except check.APIError:
+    pass
+{}["missing"]
+"""
+    is_error, payload = await _run(code_server, code)
+    assert is_error
+    assert payload["kind"] == "runtime_error"
+    assert "KeyError" in payload["detail"]
+
+
+@pytest.mark.anyio
+async def test_run_code_forged_rate_limit_error_is_runtime_error(mock_api, code_server):
+    """Only a program whose calls hit the limit is reported as rate_limited."""
+    code = 'raise check.APIError({"status_code": 429, "kind": "rate_limited"})'
+    is_error, payload = await _run(code_server, code)
+    assert is_error
+    assert payload["kind"] == "runtime_error"
+
+
 @pytest.mark.anyio
 async def test_run_code_uncaught_error_reports_trace(mock_api, code_server):
     """An uncaught failed call is a runtime_error whose traceback names
