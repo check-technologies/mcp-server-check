@@ -444,10 +444,9 @@ async def test_run_tool_list_pages_stay_summaries_beside_run_code(
     and after a code-mode program on the same server."""
     mock_api.get("/companies").mock(return_value=httpx.Response(200, json=COMPANIES))
     program = 'page = await check.list_companies()\nsorted(page["results"][0])'
-    request = _FakeRequest()
-    _attach_request(monkeypatch, request)
 
     async def run_tool_fields(client) -> list[str]:
+        _attach_request(monkeypatch, _FakeRequest())
         direct = await client.call_tool(
             "run_tool", {"tool_name": "list_companies", "arguments": {}}
         )
@@ -455,14 +454,13 @@ async def test_run_tool_list_pages_stay_summaries_beside_run_code(
 
     async with Client(dynamic_server) as client:
         assert await run_tool_fields(client) == ["id", "legal_name"]
-        request.headers = {"x-mcp-code-mode": "1"}
+        _attach_request(monkeypatch, _FakeRequest(headers={"x-mcp-code-mode": "1"}))
         result = await client.call_tool("run_code", {"code": program})
         assert json.loads(result.content[0].text)["result"] == [
             "id",
             "legal_name",
             "secret_field",
         ]
-        request.headers = {}
         assert await run_tool_fields(client) == ["id", "legal_name"]
 
 

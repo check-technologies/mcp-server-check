@@ -165,6 +165,9 @@ programs where you can.
 CODE_MODE_TOOLS: frozenset[str] = frozenset({"get_stubs", "run_code"})
 DYNAMIC_TOOLS: frozenset[str] = frozenset({"search_tools", "list_toolsets", "run_tool"})
 
+# Where active_tool_filter keeps a request's filter in its ASGI scope.
+_FILTER_SCOPE_KEY = "mcp_server_check.tool_filter"
+
 
 def code_mode_available() -> bool:
     """Code mode runs programs in a Lambda MicroVM, so it needs an image."""
@@ -234,10 +237,21 @@ class CheckMCP(FastMCP):
         restrictive value for each field.  The env filter acts as a
         policy floor that clients cannot relax.  For stdio, returns
         the static filter.
+
+        One request asks for its filter many times (listing tools, the
+        middleware's availability check, each meta-tool), so the filter is
+        built once and kept in the request's ASGI scope. Building it again
+        would repeat the warnings ToolFilter logs about unknown names.
         """
         try:
             request = self._mcp_server.request_context.request
             if request is not None:
+                scope = getattr(request, "scope", None)
+                cached = (
+                    scope.get(_FILTER_SCOPE_KEY) if isinstance(scope, dict) else None
+                )
+                if cached is not None and cached[0] is self._static_filter:
+                    return cached[1]
                 result = self._static_filter
                 if hasattr(request, "headers"):
                     header_filter = ToolFilter.from_headers(request.headers)
@@ -247,7 +261,10 @@ class CheckMCP(FastMCP):
                     qp_filter = ToolFilter.from_query_params(request.query_params)
                     if qp_filter != ToolFilter():
                         result = result.merge(qp_filter)
-                return self._usable(result)
+                result = self._usable(result)
+                if isinstance(scope, dict):
+                    scope[_FILTER_SCOPE_KEY] = (self._static_filter, result)
+                return result
         except Exception:
             pass
         return self._static_filter

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from unittest import mock
 
 import httpx
@@ -28,6 +29,8 @@ from mcp_server_check.tools.compensation import BENEFIT_TYPES
 from mcp_server_check.tools.employees import get_employee, list_employees
 from mcp_server_check.tools.payrolls import get_payroll, list_payrolls
 from mcp_server_check.tools.workplaces import get_workplace, list_workplaces
+
+from tests.test_code_mode import _attach_request, _FakeRequest
 
 BASE_URL = "https://sandbox.checkhq.com"
 
@@ -725,6 +728,69 @@ async def test_toolsets_resource_follows_preview_opt_in(monkeypatch, visible):
 
     assert "companies" in toolsets
     assert ("corrections" in toolsets) is visible
+
+
+_OLD_CONNECTOR_REQUESTS = [
+    pytest.param({"headers": {"x-mcp-preview-toolsets": "corrections"}}, id="header"),
+    pytest.param(
+        {"query_params": {"preview_toolsets": "corrections"}}, id="query_param"
+    ),
+]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("request_parts", _OLD_CONNECTOR_REQUESTS)
+async def test_retired_corrections_opt_in_keeps_tools_quietly(
+    mock_api, monkeypatch, caplog, request_parts
+):
+    """Connectors made while corrections was in preview still send its name."""
+    monkeypatch.setenv("CHECK_API_KEY", "test-key")
+    monkeypatch.delenv("CHECK_API_BASE_URL", raising=False)
+    mock_api.get("/corrections/cor_1").mock(
+        return_value=httpx.Response(200, json={"id": "cor_1", "status": "draft"})
+    )
+    _attach_request(monkeypatch, _FakeRequest(**request_parts))
+    server = _make_dynamic_server(ToolFilter())
+
+    with caplog.at_level(logging.WARNING, logger="mcp_server_check.tool_filter"):
+        async with Client(server) as client:
+            overview = json.loads(
+                (await client.call_tool("list_toolsets", {})).content[0].text
+            )
+            result = await client.call_tool(
+                "run_tool",
+                {
+                    "tool_name": "get_correction",
+                    "arguments": {"correction_id": "cor_1"},
+                },
+            )
+
+    assert "corrections" in {r["toolset"] for r in overview}
+    assert json.loads(result.content[0].text) == {"id": "cor_1", "status": "draft"}
+    assert not caplog.records
+
+
+@pytest.mark.anyio
+async def test_unknown_preview_toolset_warns_once_per_request(monkeypatch, caplog):
+    """A request asks for its filter many times but builds it only once."""
+    monkeypatch.setenv("CHECK_API_KEY", "test-key")
+    server = _make_dynamic_server(ToolFilter())
+
+    with caplog.at_level(logging.WARNING, logger="mcp_server_check.tool_filter"):
+        async with Client(server) as client:
+            for tool, arguments in (
+                ("list_toolsets", {}),
+                ("search_tools", {"query": "correction"}),
+            ):
+                _attach_request(
+                    monkeypatch,
+                    _FakeRequest(headers={"x-mcp-preview-toolsets": "bogus"}),
+                )
+                caplog.clear()
+                await client.call_tool(tool, arguments)
+                assert [r.getMessage() for r in caplog.records] == [
+                    "Ignoring unknown preview toolset(s): bogus"
+                ], tool
 
 
 # --- Directory-safe profile (category exclusion flags) ---

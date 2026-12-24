@@ -111,7 +111,7 @@ CHECK_READ_ONLY=1 CHECK_API_KEY=your-key uv run mcp-server-check
 
 #### Preview Toolsets
 
-Toolsets for APIs still being piloted with specific partners are hidden unless the client opts in. No toolset is in preview at the moment (corrections left preview when the Corrections API became generally available, so the `X-MCP-Preview-Toolsets: corrections` header is no longer needed and is ignored). When one is, opt in with any of:
+Toolsets for APIs still being piloted with specific partners are hidden unless the client opts in. No toolset is in preview at the moment (corrections left preview when the Corrections API became generally available, so the `X-MCP-Preview-Toolsets: corrections` header and `preview_toolsets=corrections` query parameter are no longer needed; the server still accepts them quietly so older connector URLs keep working). When one is, opt in with any of:
 
 ```bash
 # Local (stdio)
