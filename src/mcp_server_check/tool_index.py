@@ -69,6 +69,14 @@ def _expand_synonyms(tokens: set[str]) -> set[str]:
     return expanded
 
 
+class UnknownToolError(ValueError):
+    """Raised by ToolIndex.run for a tool name it does not have."""
+
+
+class ToolUnavailableError(ValueError):
+    """Raised by ToolIndex.run for a tool the caller's ToolFilter hides."""
+
+
 @dataclass
 class ToolEntry:
     """Metadata for a single tool in the index."""
@@ -317,9 +325,9 @@ class ToolIndex:
             msg = f"Unknown tool: '{name}'"
             if suggestion:
                 msg += f". Did you mean '{suggestion}'?"
-            raise ValueError(msg)
+            raise UnknownToolError(msg)
         if not tool_filter.is_tool_allowed(entry.name, entry.toolset):
-            raise ValueError(
+            raise ToolUnavailableError(
                 f"Tool '{name}' is not available in the current configuration"
             )
         return await entry.tool.run(arguments)

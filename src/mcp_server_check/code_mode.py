@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import builtins
 import inspect
 import json
 import logging
@@ -147,7 +148,9 @@ def _microvm():
         from mcp_server_check import microvm_host
     except ImportError as e:  # pragma: no cover - exercised only without the extra
         detail = "Code mode needs the code extra: uv sync --extra code."
-        raise CheckToolError({"error": True, "detail": detail}) from e
+        raise CheckToolError(
+            {"error": True, "kind": "code_mode_unavailable", "detail": detail}
+        ) from e
     return microvm_host
 
 
@@ -1001,6 +1004,9 @@ class ProgramRun:
     # ends can be cancelled rather than left to finish in the background.
     tasks: set[asyncio.Task[Any]] = field(default_factory=set)
     closed: bool = False
+    # Set when a call is refused for running past max_calls, so a program
+    # that dies of it is reported as call_budget_exceeded.
+    budget_exceeded: bool = False
 
     def throttle(self, delay: float) -> None:
         now = time.monotonic()
@@ -1107,6 +1113,7 @@ def _program_failure(
     calls: Sequence[CallRecord],
     hint: str | None = None,
     max_result_chars: int = 0,
+    exception: str | None = None,
 ) -> CheckToolError:
     if any(c.status == "pending" for c in calls):
         detail += (
@@ -1117,9 +1124,10 @@ def _program_failure(
     payload: dict[str, Any] = {
         "error": True,
         "kind": kind,
-        "detail": detail,
-        "logs": logs,
     }
+    if exception:
+        payload["exception"] = exception
+    payload.update(detail=detail, logs=logs)
     if hint:
         payload["hint"] = hint
     room = call_log_room(len(json.dumps(payload, default=str)), max_result_chars)
@@ -1140,13 +1148,44 @@ def call_log_room(output_chars: int, max_result_chars: int) -> int:
 
 
 class ProgramFailed(Exception):
-    """A program that did not finish, as a backend reports it to CodeRunner.run."""
+    """A program that did not finish, as a backend reports it to CodeRunner.run.
 
-    def __init__(self, kind: str, detail: str, logs: str = "") -> None:
+    exception is the class name of what ended it, when known: the program's
+    own exception (see program_exception_name) or, for a sandbox_error, the
+    host's. It is logged, so it never carries the exception's message.
+    """
+
+    def __init__(
+        self, kind: str, detail: str, logs: str = "", exception: str | None = None
+    ) -> None:
         super().__init__(detail)
         self.kind = kind
         self.detail = detail
         self.logs = logs
+        self.exception = exception
+
+
+# Not a built-in, but the class a failed check.* call raises in a program.
+_PROGRAM_EXCEPTIONS = frozenset({"APIError"})
+
+
+def program_exception_name(name: Any) -> str | None:
+    """The class of a program's exception, as it is safe to log.
+
+    A built-in exception class (KeyError, NameError, ...) or check.APIError
+    keeps its name. Any other name, a class the program defined or one a
+    program forged on the runner's socket, reads as "other": the program
+    chooses those names, so they could hold anything. None when the runner
+    did not say, as one built before it reported the class does not.
+    """
+    if not isinstance(name, str):
+        return None
+    if name in _PROGRAM_EXCEPTIONS:
+        return name
+    builtin = getattr(builtins, name, None)
+    if isinstance(builtin, type) and issubclass(builtin, BaseException):
+        return name
+    return "other"
 
 
 def timeout_detail(timeout: float) -> str:
@@ -1198,6 +1237,7 @@ class CodeRunner:
             raise CheckToolError(
                 {
                     "error": True,
+                    "kind": "invalid_writes",
                     "detail": f"Unknown tool(s) in writes: {', '.join(sorted(unknown))}",
                 }
             )
@@ -1208,6 +1248,7 @@ class CodeRunner:
                     raise CheckToolError(
                         {
                             "error": True,
+                            "kind": "tool_unavailable",
                             "detail": (
                                 f"Tool '{entry.name}' is not available in the "
                                 "current configuration"
@@ -1244,6 +1285,7 @@ class CodeRunner:
                 )
             arguments = coerce_string_lists({**dict(zip(names, args)), **kwargs}, hints)
             if len(run.calls) >= max_calls:
+                run.budget_exceeded = True
                 raise RuntimeError(
                     json.dumps(
                         {
@@ -1374,6 +1416,16 @@ class CodeRunner:
                     and died_of_rate_limit(e.detail)
                 ):
                     kind, hint = RATE_LIMITED, RATE_LIMITED_HINT
+                elif (
+                    kind == "runtime_error"
+                    and program.budget_exceeded
+                    # The budget error reaches the program as a RuntimeError;
+                    # a program that caught it and died of something else
+                    # stays a runtime_error. A runner that does not name the
+                    # class gets the benefit of the doubt.
+                    and e.exception in (None, "RuntimeError")
+                ):
+                    kind = "call_budget_exceeded"
                 raise _program_failure(
                     kind,
                     "\n".join([e.detail, *notes]),
@@ -1381,6 +1433,7 @@ class CodeRunner:
                     program.calls,
                     hint,
                     self._settings.max_result_chars,
+                    e.exception,
                 ) from e
             finally:
                 # Whatever ended the program, nothing it started may outlive

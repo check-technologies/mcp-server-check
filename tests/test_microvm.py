@@ -239,6 +239,42 @@ async def test_host_does_not_trust_a_forged_failure_kind(monkeypatch):
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("error_type", "exception"),
+    [("Jane Doe 123-45-6789", "other"), ("KeyError", "KeyError"), (None, None)],
+)
+async def test_host_does_not_trust_a_forged_exception_class(
+    monkeypatch, error_type, exception
+):
+    """The class name is logged, so only a built-in or APIError is kept; a
+    runner that does not name one (built before it did) leaves it out."""
+
+    async def forge(ws):
+        await ws.recv()
+        failed = {"type": "failed", "kind": "runtime_error", "detail": "x", "logs": ""}
+        if error_type is not None:
+            failed["error_type"] = error_type
+        await ws.send(json.dumps(failed))
+
+    is_error, payload = await _run_in_microvm(monkeypatch, "1", forge)
+    assert is_error
+    assert payload["kind"] == "runtime_error"
+    assert payload.get("exception") == exception
+
+
+@pytest.mark.anyio
+async def test_sandbox_error_names_the_host_exception(monkeypatch):
+    async def hang_up(ws):
+        await ws.recv()
+        await ws.close()
+
+    is_error, payload = await _run_in_microvm(monkeypatch, "1", hang_up)
+    assert is_error
+    assert payload["kind"] == "sandbox_error"
+    assert payload["exception"] == "RuntimeError"
+
+
+@pytest.mark.anyio
 async def test_syntax_error(monkeypatch):
     is_error, payload = await _run_in_microvm(monkeypatch, "x = (")
     assert is_error

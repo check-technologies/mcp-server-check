@@ -16,8 +16,10 @@ from mcp_server_check.errors import CheckToolError, ResponseTooLargeError
 from mcp_server_check.middleware import (
     ResponseSize,
     ResponseSizeLimitMiddleware,
+    UNCLASSIFIED,
     ResultBudgetMiddleware,
     ToolCall,
+    ToolErrorLogMiddleware,
     largest_parts,
 )
 from mcp_server_check.server import CheckMCP, lifespan, setup_tools
@@ -186,6 +188,107 @@ class TestToolCall:
             ToolCall.from_run_tool("get_company", arguments)
 
         assert excinfo.value.payload["error"].startswith(message)
+        assert excinfo.value.payload["kind"] == "invalid_arguments"
+
+
+class TestToolErrorLog:
+    """Every failure is logged with a kind, and run_code's with its shape only."""
+
+    @staticmethod
+    async def logged(caplog, name: str, error: CheckToolError) -> dict:
+        context = MiddlewareContext(
+            message=CallToolRequestParams(name=name, arguments={"code": "..."}),
+            method="tools/call",
+        )
+
+        async def call_next(_context):
+            raise error
+
+        with caplog.at_level(logging.WARNING, logger="mcp_server_check.middleware"):
+            with pytest.raises(CheckToolError):
+                await ToolErrorLogMiddleware().on_call_tool(context, call_next)
+        [record] = caplog.records
+        assert "Jane Doe" not in record.getMessage()
+        return record.error
+
+    @pytest.mark.anyio
+    async def test_run_code_failure_without_a_kind_logs_unclassified(self, caplog):
+        error = CheckToolError({"error": True, "detail": "Jane Doe"})
+
+        assert await self.logged(caplog, "run_code", error) == {
+            "kind": UNCLASSIFIED,
+            "calls": [],
+        }
+
+    @pytest.mark.anyio
+    async def test_run_code_over_the_byte_limit_logs_size_limit_and_unit(self, caplog):
+        error = ResponseTooLargeError("run_code", 7_000_000, 6_000_000)
+
+        assert await self.logged(caplog, "run_code", error) == {
+            "kind": "response_too_large",
+            "size": 7_000_000,
+            "limit": 6_000_000,
+            "unit": "byte",
+            "calls": [],
+        }
+
+    @pytest.mark.anyio
+    async def test_run_code_call_error_type_must_look_like_one(self, caplog):
+        """An API error type is logged only when it reads as one."""
+        calls = [
+            {
+                "tool": "get_employee",
+                "status": "error",
+                "arguments": {"name": "Jane Doe"},
+                "error": {
+                    "status_code": 400,
+                    "detail": {"error": {"type": "Jane Doe", "message": "Jane Doe"}},
+                },
+            }
+        ]
+        error = CheckToolError({"error": True, "kind": "runtime_error", "calls": calls})
+
+        assert (await self.logged(caplog, "run_code", error))["calls"] == [
+            {
+                "tool": "get_employee",
+                "status": "error",
+                "status_code": 400,
+                "error_type": None,
+            }
+        ]
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize(
+        ("tool_name", "arguments", "kind"),
+        [
+            ("get_company", "{", "invalid_arguments"),
+            ("get_company", {"company_id": ["com_1"]}, "invalid_arguments"),
+            ("get_compnay", {}, "unknown_tool"),
+        ],
+    )
+    async def test_run_tool_failures_carry_a_kind(
+        self, make_server, caplog, tool_name, arguments, kind
+    ):
+        with caplog.at_level(logging.WARNING, logger="mcp_server_check.middleware"):
+            result = await call(
+                make_server("dynamic"),
+                "all",
+                ToolCall.RUN_TOOL,
+                {"tool_name": tool_name, "arguments": arguments},
+            )
+
+        assert error_of(result)["kind"] == kind
+        [record] = caplog.records
+        assert record.error["kind"] == kind
+
+    @pytest.mark.anyio
+    async def test_run_tool_hidden_tool_is_tool_unavailable(self, make_server, caplog):
+        server = make_server("dynamic", ToolFilter(read_only=True))
+        arguments = {"tool_name": "create_company", "arguments": {"legal_name": "x"}}
+
+        result = await call(server, "all", ToolCall.RUN_TOOL, arguments)
+
+        assert error_of(result)["kind"] == "tool_unavailable"
 
 
 class TestResponseSize:
@@ -585,6 +688,7 @@ class TestTooLargeShape:
 
         assert payload == {
             "error": True,
+            "kind": "response_too_large",
             "response_too_large": True,
             "detail": (
                 f"The get_company result is {len(json.dumps(value))} characters, "
@@ -593,6 +697,7 @@ class TestTooLargeShape:
             ),
             "size": len(json.dumps(value)),
             "limit": self.BUDGET,
+            "unit": "character",
         }
 
 

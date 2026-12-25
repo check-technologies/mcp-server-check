@@ -7,6 +7,7 @@ import time
 from collections.abc import Sequence
 import json
 import logging
+import sys
 from unittest import mock
 
 import httpx
@@ -2278,10 +2279,39 @@ for _ in range(3):
 """
     is_error, payload = await _run(server, code)
     assert is_error
-    assert payload["kind"] == "runtime_error"
+    assert payload["kind"] == "call_budget_exceeded"
+    assert payload["exception"] == "RuntimeError"
     assert "budget" in payload["detail"]
     assert "Split the work" in payload["hint"]
     assert mock_api.calls.call_count == 2
+
+
+@pytest.mark.anyio
+async def test_run_code_caught_call_budget_then_other_failure_is_runtime_error(
+    mock_api, monkeypatch
+):
+    """A program that survives the budget error and dies of something else
+    is reported as what killed it."""
+    monkeypatch.setenv("CHECK_API_KEY", "test-key")
+    monkeypatch.setenv("CHECK_CODE_MAX_CALLS", "1")
+    mock_api.get("/companies/com_1").mock(
+        return_value=httpx.Response(200, json={"id": "com_1"})
+    )
+    monkeypatch.setenv("CHECK_CODE_MODE", "1")
+    server = CheckMCP("Test Code", lifespan=lifespan)
+    setup_tools(server)
+    code = """
+for _ in range(2):
+    try:
+        await check.get_company(company_id="com_1")
+    except RuntimeError:
+        pass
+{}["missing"]
+"""
+    is_error, payload = await _run(server, code)
+    assert is_error
+    assert payload["kind"] == "runtime_error"
+    assert payload["exception"] == "KeyError"
 
 
 @pytest.mark.anyio
@@ -2314,7 +2344,10 @@ async def test_run_code_failure_log_leaves_out_program_data(
     mock_api, code_server, caplog
 ):
     mock_api.get("/companies/com_1").mock(
-        return_value=httpx.Response(400, json={"error": {"message": "bad"}})
+        return_value=httpx.Response(
+            400,
+            json={"error": {"type": "validation_error", "message": "bad Jane Doe"}},
+        )
     )
     code = """
 print("SSN 123-45-6789")
@@ -2325,11 +2358,212 @@ await check.get_company(company_id="com_1")
     assert is_error
     assert "123-45-6789" in payload["logs"]
     [record] = caplog.records
-    assert "123-45-6789" not in record.getMessage()
-    assert "com_1" not in record.getMessage()
-    assert record.error["calls"] == [
-        {"tool": "get_company", "status": "error", "status_code": 400}
-    ]
+    for secret in ("123-45-6789", "com_1", "Jane Doe", "Traceback"):
+        assert secret not in record.getMessage()
+        assert secret not in json.dumps(record.error)
+    assert record.error == {
+        "kind": "runtime_error",
+        "exception": "APIError",
+        "calls": [
+            {
+                "tool": "get_company",
+                "status": "error",
+                "status_code": 400,
+                "error_type": "validation_error",
+            }
+        ],
+    }
+
+
+# --- failure kinds in the run_code failure log ---
+
+# Program data that must never reach the log, whatever the failure.
+_PII = ("Jane Doe", "123-45-6789")
+
+
+async def _logged_failure(
+    caplog, server: CheckMCP, code: str, writes: list[str] | None = None
+) -> tuple[dict, dict]:
+    """Run a failing program; return its payload and the one logged shape."""
+    with caplog.at_level(logging.WARNING, logger="mcp_server_check.middleware"):
+        is_error, payload = await _run(server, code, writes)
+    assert is_error
+    [record] = [r for r in caplog.records if r.name == "mcp_server_check.middleware"]
+    for secret in _PII:
+        assert secret not in record.getMessage()
+        assert secret not in json.dumps(record.error)
+    for field in ("detail", "logs", "hint", "arguments", "result"):
+        assert field not in record.error
+    for call in record.error["calls"]:
+        assert set(call) == {"tool", "status", "status_code", "error_type"}
+    return payload, record.error
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("code", "exception"),
+    [
+        ('{"name": "Jane Doe"}["ssn"]', "KeyError"),
+        ("print('Jane Doe')\nundefined_123_45_6789", "NameError"),
+        ("len(5, 'Jane Doe')", "TypeError"),
+        ("1 / 0  # Jane Doe", "ZeroDivisionError"),
+        # A class the program names could say anything, so its name is not logged.
+        (
+            "class Jane_Doe_123_45_6789(Exception): pass\n"
+            "raise Jane_Doe_123_45_6789('Jane Doe')",
+            "other",
+        ),
+    ],
+)
+async def test_run_code_runtime_error_logs_exception_class_only(
+    code_server, caplog, code, exception
+):
+    payload, logged = await _logged_failure(caplog, code_server, code)
+    assert payload["kind"] == "runtime_error"
+    assert payload["exception"] == exception
+    assert logged == {"kind": "runtime_error", "exception": exception, "calls": []}
+
+
+@pytest.mark.anyio
+async def test_run_code_syntax_error_logs_its_class(code_server, caplog):
+    payload, logged = await _logged_failure(caplog, code_server, "x = ('Jane Doe'")
+    assert payload["kind"] == "syntax_error"
+    assert logged == {"kind": "syntax_error", "exception": "SyntaxError", "calls": []}
+
+
+@pytest.mark.anyio
+async def test_run_code_too_large_result_logs_size_and_limit(
+    mock_api, monkeypatch, caplog
+):
+    """A result over the budget is raised by ResultBudgetMiddleware, inside
+    the log middleware, with no program failure behind it."""
+    monkeypatch.setenv("CHECK_API_KEY", "test-key")
+    monkeypatch.setenv("CHECK_CODE_MODE", "1")
+    monkeypatch.setenv("CHECK_MAX_RESULT_CHARS", "2000")
+    mock_api.get("/companies").mock(return_value=httpx.Response(200, json=COMPANIES))
+    server = CheckMCP("Test Code", lifespan=lifespan)
+    setup_tools(server)
+    code = "await check.list_companies()\n['Jane Doe 123-45-6789'] * 200"
+
+    payload, logged = await _logged_failure(caplog, server, code)
+
+    assert payload["kind"] == "response_too_large"
+    assert logged == {
+        "kind": "response_too_large",
+        "size": payload["size"],
+        "limit": 2000,
+        "unit": "character",
+        "calls": [],
+    }
+    assert payload["size"] > 2000
+
+
+@pytest.mark.anyio
+async def test_run_code_unknown_write_logs_invalid_writes(code_server, caplog):
+    payload, logged = await _logged_failure(
+        caplog, code_server, "1", writes=["create_jane_doe"]
+    )
+    assert payload["kind"] == "invalid_writes"
+    assert logged == {"kind": "invalid_writes", "calls": []}
+
+
+@pytest.mark.anyio
+async def test_run_code_hidden_write_logs_tool_unavailable(monkeypatch, caplog):
+    monkeypatch.setenv("CHECK_API_KEY", "test-key")
+    monkeypatch.setenv("CHECK_READ_ONLY", "1")
+    monkeypatch.setenv("CHECK_CODE_MODE", "1")
+    server = CheckMCP("Test Code", lifespan=lifespan)
+    setup_tools(server)
+    payload, logged = await _logged_failure(
+        caplog, server, "1", writes=["create_workplace"]
+    )
+    assert payload["kind"] == "tool_unavailable"
+    assert logged == {"kind": "tool_unavailable", "calls": []}
+
+
+@pytest.mark.anyio
+async def test_run_code_without_the_code_extra_logs_code_mode_unavailable(
+    code_server, caplog, monkeypatch
+):
+    import mcp_server_check
+
+    # A None entry makes the import fail, as it does without the extra.
+    monkeypatch.delattr(mcp_server_check, "microvm_host")
+    monkeypatch.setitem(sys.modules, "mcp_server_check.microvm_host", None)
+    payload, logged = await _logged_failure(caplog, code_server, "1")
+    assert payload["kind"] == "code_mode_unavailable"
+    assert logged == {"kind": "code_mode_unavailable", "calls": []}
+
+
+@pytest.mark.anyio
+async def test_run_code_call_budget_logs_call_budget_exceeded(
+    mock_api, monkeypatch, caplog
+):
+    monkeypatch.setenv("CHECK_API_KEY", "test-key")
+    monkeypatch.setenv("CHECK_CODE_MODE", "1")
+    monkeypatch.setenv("CHECK_CODE_MAX_CALLS", "1")
+    mock_api.get("/companies/com_1").mock(
+        return_value=httpx.Response(200, json={"id": "com_1"})
+    )
+    server = CheckMCP("Test Code", lifespan=lifespan)
+    setup_tools(server)
+    code = (
+        "print('Jane Doe')\n"
+        "for _ in range(2):\n"
+        "    await check.get_company(company_id='com_1')"
+    )
+    payload, logged = await _logged_failure(caplog, server, code)
+    assert payload["kind"] == "call_budget_exceeded"
+    assert logged == {
+        "kind": "call_budget_exceeded",
+        "exception": "RuntimeError",
+        "calls": [
+            {
+                "tool": "get_company",
+                "status": "ok",
+                "status_code": None,
+                "error_type": None,
+            }
+        ],
+    }
+
+
+@pytest.mark.anyio
+async def test_run_code_failed_call_logs_api_error_type(mock_api, code_server, caplog):
+    mock_api.get("/employees/emp_1").mock(
+        return_value=httpx.Response(
+            404,
+            json={"error": {"type": "not_found", "message": "No Jane Doe here"}},
+        )
+    )
+    payload, logged = await _logged_failure(
+        caplog, code_server, "await check.get_employee(employee_id='emp_1')"
+    )
+    assert logged == {
+        "kind": "runtime_error",
+        "exception": "APIError",
+        "calls": [
+            {
+                "tool": "get_employee",
+                "status": "error",
+                "status_code": 404,
+                "error_type": "not_found",
+            }
+        ],
+    }
+
+
+def test_program_exception_name():
+    from mcp_server_check.code_mode import program_exception_name
+
+    assert program_exception_name("KeyError") == "KeyError"
+    assert program_exception_name("APIError") == "APIError"
+    assert program_exception_name("SystemExit") == "SystemExit"
+    assert program_exception_name("Jane Doe") == "other"
+    # A built-in that is not an exception class is a name the program chose.
+    assert program_exception_name("print") == "other"
+    assert program_exception_name(None) is None
+    assert program_exception_name(42) is None
 
 
 @pytest.mark.anyio
