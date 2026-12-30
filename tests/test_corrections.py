@@ -206,6 +206,39 @@ async def test_add_payroll_to_correction_without_lists_sends_no_params(mock_api,
 
 
 @pytest.mark.anyio
+async def test_add_payroll_to_correction_off_cycle(mock_api, ctx):
+    route = mock_api.post("/payrolls").mock(
+        return_value=httpx.Response(201, json={"id": "pay_new"})
+    )
+    off_cycle_options = {
+        "force_supplemental_withholding": True,
+        "apply_benefits": False,
+        "apply_post_tax_deductions": False,
+    }
+    await add_payroll_to_correction(
+        ctx,
+        correction="cor_001",
+        company="com_001",
+        period_start="2026-07-01",
+        period_end="2026-07-15",
+        payday="2026-07-17",
+        pay_frequency="biweekly",
+        type="off_cycle",
+        off_cycle_options=off_cycle_options,
+    )
+    assert json.loads(route.calls.last.request.content) == {
+        "correction": "cor_001",
+        "company": "com_001",
+        "period_start": "2026-07-01",
+        "period_end": "2026-07-15",
+        "payday": "2026-07-17",
+        "pay_frequency": "biweekly",
+        "type": "off_cycle",
+        "off_cycle_options": off_cycle_options,
+    }
+
+
+@pytest.mark.anyio
 async def test_add_external_payroll(mock_api, ctx):
     route = mock_api.post("/external_payrolls").mock(
         return_value=httpx.Response(201, json={"id": "ep_new", "correction": "cor_001"})
