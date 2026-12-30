@@ -460,7 +460,6 @@ async def test_create_employee_tax_statement_overrides(mock_api, ctx):
                 "employee": "emp_001",
                 "year": 2026,
                 "qualified_overtime_compensation": "900.00",
-                "retirement_plan": False,
             }
         ],
         idempotency_key="idem-1",
@@ -474,7 +473,6 @@ async def test_create_employee_tax_statement_overrides(mock_api, ctx):
                 "employee": "emp_001",
                 "year": 2026,
                 "qualified_overtime_compensation": "900.00",
-                "retirement_plan": False,
             }
         ],
     }
@@ -506,32 +504,18 @@ async def test_update_employee_tax_statement_override(mock_api, ctx):
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize(
-    ("kwargs", "expected"),
-    [
-        ({"retirement_plan": True}, {"retirement_plan": True}),
-        ({"retirement_plan": False}, {"retirement_plan": False}),
-        ({"clear_fields": ["retirement_plan"]}, {"retirement_plan": None}),
-        (
-            {
-                "retirement_plan": True,
-                "clear_fields": ["qualified_overtime_compensation"],
-            },
-            {"retirement_plan": True, "qualified_overtime_compensation": None},
-        ),
-    ],
-    ids=["true", "false", "clear", "set-and-clear-other"],
-)
-async def test_update_employee_tax_statement_override_retirement_plan(
-    mock_api, ctx, kwargs, expected
-):
+async def test_update_employee_tax_statement_override_clear_fields(mock_api, ctx):
     route = mock_api.patch("/employee_tax_statement_overrides/ets_ovr_001").mock(
         return_value=httpx.Response(200, json={"id": "ets_ovr_001"})
     )
     await update_employee_tax_statement_override(
-        ctx, override_id="ets_ovr_001", **kwargs
+        ctx,
+        override_id="ets_ovr_001",
+        clear_fields=["qualified_overtime_compensation"],
     )
-    assert json.loads(route.calls.last.request.content) == expected
+    assert json.loads(route.calls.last.request.content) == {
+        "qualified_overtime_compensation": None
+    }
 
 
 @pytest.mark.anyio
@@ -540,8 +524,8 @@ async def test_update_employee_tax_statement_override_rejects_value_and_clear(ct
         await update_employee_tax_statement_override(
             ctx,
             override_id="ets_ovr_001",
-            retirement_plan=True,
-            clear_fields=["retirement_plan"],
+            qualified_overtime_compensation="100.00",
+            clear_fields=["qualified_overtime_compensation"],
         )
 
 
