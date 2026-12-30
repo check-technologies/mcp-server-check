@@ -10,6 +10,7 @@ from mcp_server_check.annotations import add_annotated_tool
 from mcp_server_check.helpers import (
     Ctx,
     api_path,
+    build_params,
     check_api_delete,
     check_api_get,
     check_api_list,
@@ -236,9 +237,18 @@ async def reopen_external_payroll(ctx: Ctx, payroll_id: str) -> dict:
 
 
 async def preview_external_payroll(
-    ctx: Ctx, external_payroll_id: str, include_items: bool = False
+    ctx: Ctx,
+    external_payroll_id: str,
+    include_items: bool = False,
+    item: list[str] | None = None,
 ) -> dict:
-    """Preview an external payroll.
+    """Preview an external payroll synchronously.
+
+    On API versions before 2026-10-01, computes the preview inline and returns
+    the preview totals (and optionally per-item previews). On 2026-10-01 and
+    later, GET is not allowed — use start_external_payroll_preview instead and
+    poll get_external_payroll until ``preview.status`` is ``succeeded`` or
+    ``failed``.
 
     Per-item previews are omitted by default (``items_count`` says how many
     there are); pass ``include_items=true`` to get them inline.
@@ -247,9 +257,41 @@ async def preview_external_payroll(
         external_payroll_id: The Check external payroll ID.
         include_items: Return per-item and per-contractor-payment previews
             inline (default false).
+        item: Limit the preview to specific external payroll item IDs (repeat
+            for multiple items). Not supported for async preview on 2026-10-01+.
     """
     result = await check_api_get(
-        ctx, api_path("external_payrolls", external_payroll_id, "preview")
+        ctx,
+        api_path("external_payrolls", external_payroll_id, "preview"),
+        params=build_params(item=item),
+    )
+    return shape_payroll(result, include_items=include_items)
+
+
+async def start_external_payroll_preview(
+    ctx: Ctx,
+    external_payroll_id: str,
+    idempotency_key: str,
+    include_items: bool = False,
+) -> dict:
+    """Start an asynchronous external payroll preview (API 2026-10-01+).
+
+    Starts payroll calculation in the background. The response matches
+    get_external_payroll and includes ``preview.status`` ``calculating``. Poll
+    get_external_payroll until ``preview.status`` is ``succeeded`` or
+    ``failed`` (see ``preview.messages`` on failure). Partial per-item preview
+    is not supported.
+
+    Args:
+        external_payroll_id: The Check external payroll ID.
+        idempotency_key: Sent as the X-Idempotency-Key header (required).
+        include_items: Return line items and contractor payments inline on the
+            response (default false).
+    """
+    result = await check_api_post(
+        ctx,
+        api_path("external_payrolls", external_payroll_id, "preview"),
+        headers={"X-Idempotency-Key": idempotency_key},
     )
     return shape_payroll(result, include_items=include_items)
 
@@ -264,3 +306,4 @@ def register(mcp: FastMCP, *, read_only: bool = False) -> None:
         add_annotated_tool(mcp, delete_external_payroll)
         add_annotated_tool(mcp, approve_external_payroll)
         add_annotated_tool(mcp, reopen_external_payroll)
+        add_annotated_tool(mcp, start_external_payroll_preview)

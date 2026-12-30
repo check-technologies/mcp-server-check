@@ -14,6 +14,7 @@ from mcp_server_check.tools.external_payrolls import (
     get_external_payroll,
     list_external_payrolls,
     preview_external_payroll,
+    start_external_payroll_preview,
     update_external_payroll,
 )
 
@@ -178,3 +179,43 @@ async def test_external_payroll_write_tools_omit_inlined_items(mock_api, ctx):
     for result in results:
         assert "items" not in result
         assert result["items_count"] == 2
+
+
+@pytest.mark.anyio
+async def test_preview_external_payroll_item_filter(mock_api, ctx):
+    route = mock_api.get("/external_payrolls/ep_001/preview").mock(
+        return_value=httpx.Response(200, json={"id": "ep_001"})
+    )
+    await preview_external_payroll(
+        ctx, external_payroll_id="ep_001", item=["itm_a", "itm_b"]
+    )
+    assert route.calls.last.request.url.params.get_list("item") == [
+        "itm_a",
+        "itm_b",
+    ]
+
+
+@pytest.mark.anyio
+async def test_start_external_payroll_preview(mock_api, ctx):
+    route = mock_api.post("/external_payrolls/ep_001/preview").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "id": "ep_001",
+                "preview": {"status": "calculating"},
+                "items": [{"id": "itm_1"}],
+                "contractor_payments": [],
+            },
+        )
+    )
+    result = await start_external_payroll_preview(
+        ctx, external_payroll_id="ep_001", idempotency_key="idem-123"
+    )
+    req = route.calls.last.request
+    assert req.headers["X-Idempotency-Key"] == "idem-123"
+    assert result == {
+        "id": "ep_001",
+        "preview": {"status": "calculating"},
+        "items_count": 1,
+        "contractor_payments_count": 0,
+    }

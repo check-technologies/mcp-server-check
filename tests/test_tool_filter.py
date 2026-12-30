@@ -68,6 +68,7 @@ class TestIsWriteTool:
             "add_payroll_to_correction",
             "add_external_payroll",
             "preview_correction",
+            "start_external_payroll_preview",
             "approve_correction",
             "reopen_correction",
             "delete_correction",
