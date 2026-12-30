@@ -20,7 +20,7 @@ from mcp_server_check.helpers import (
     payroll_write_params,
     shape_payroll,
 )
-from mcp_server_check.types import VoidSubset
+from mcp_server_check.types import OffCycleOptions, VoidSubset
 
 
 async def list_corrections(
@@ -214,6 +214,8 @@ async def add_payroll_to_correction(
     contractor_payments: list[dict] | None = None,
     metadata: dict | None = None,
     idempotency_key: str | None = None,
+    type: Literal["regular", "off_cycle"] | None = None,
+    off_cycle_options: OffCycleOptions | None = None,
 ) -> dict:
     """Add a new payroll to a draft correction, e.g. to replace a voided one or record a missed one.
 
@@ -249,6 +251,15 @@ async def add_payroll_to_correction(
             sends ?include_contractor_payments=true so Check API writes them.
         metadata: Arbitrary key-value object stored on the payroll.
         idempotency_key: Sent as the X-Idempotency-Key header to make retries safe.
+        type: Payroll type — "regular" or "off_cycle". Default: "regular". When
+            replacing a voided payroll, pass the original's type and
+            off_cycle_options. An "off_cycle" payroll must not have pay_schedule;
+            pass pay_frequency instead.
+        off_cycle_options: Off-cycle config dict with keys: force_supplemental_withholding
+            (bool), apply_benefits (bool), apply_post_tax_deductions (bool). All
+            three are required whenever the dict is passed; Check API rejects a
+            partial one. Omit the dict to take the defaults, all false. Must be
+            omitted for a "regular" payroll.
 
     The response omits the inlined items and contractor payments (see
     get_payroll); ``items_count`` confirms how many were written.
@@ -269,6 +280,8 @@ async def add_payroll_to_correction(
             items=items,
             contractor_payments=contractor_payments,
             metadata=metadata,
+            type=type,
+            off_cycle_options=off_cycle_options,
         ),
         headers={"X-Idempotency-Key": idempotency_key} if idempotency_key else None,
         params=payroll_write_params(items, contractor_payments),

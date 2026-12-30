@@ -645,7 +645,9 @@ async def test_void_payroll_requires_subset():
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("tool_name", ["create_payroll", "update_payroll"])
+@pytest.mark.parametrize(
+    "tool_name", ["create_payroll", "update_payroll", "add_payroll_to_correction"]
+)
 async def test_off_cycle_options_require_all_three_keys(tool_name):
     # Check API rejects an off_cycle_options object missing any key, so the
     # schema must not tell the model the keys are optional.
