@@ -13,7 +13,6 @@ from mcp_server_check.types import Address
 from mcp_server_check.helpers import (
     Ctx,
     api_path,
-    apply_clear_fields,
     build_body,
     build_params,
     check_api_get,
@@ -23,8 +22,6 @@ from mcp_server_check.helpers import (
     check_api_put,
     merge_metadata_filter_params,
 )
-
-CLEARABLE_COMPANY_FIELDS = frozenset({"mailing_address"})
 
 
 async def list_companies(
@@ -141,7 +138,6 @@ async def create_company(
     email: str | None = None,
     phone: str | None = None,
     address: Address | None = None,
-    mailing_address: Address | None = None,
     pay_frequency: Literal[
         "weekly", "biweekly", "semimonthly", "monthly", "quarterly", "annually"
     ]
@@ -164,8 +160,6 @@ async def create_company(
         email: Email of the payroll department or administrator.
         phone: Company phone number.
         address: Address with keys: line1, line2, city, state, postal_code, country.
-        mailing_address: Envelope-only mailing address (not used for tax).
-            Same keys as address.
         pay_frequency: Default pay frequency — "weekly", "biweekly", "semimonthly",
             "monthly", "quarterly", or "annually".
         start_date: Date matching first payday using Check (YYYY-MM-DD).
@@ -185,7 +179,6 @@ async def create_company(
             email=email,
             phone=phone,
             address=address,
-            mailing_address=mailing_address,
             pay_frequency=pay_frequency,
             start_date=start_date,
             metadata=metadata,
@@ -214,7 +207,6 @@ async def update_company(
     email: str | None = None,
     phone: str | None = None,
     address: Address | None = None,
-    mailing_address: Address | None = None,
     principal_place_of_business: str | None = None,
     pay_frequency: Literal[
         "weekly", "biweekly", "semimonthly", "monthly", "quarterly", "annually"
@@ -225,7 +217,6 @@ async def update_company(
     start_date: str | None = None,
     metadata: dict | None = None,
     default_bank_account: str | None = None,
-    clear_fields: list[Literal["mailing_address"]] | None = None,
 ) -> dict:
     """Update an existing company.
 
@@ -241,8 +232,6 @@ async def update_company(
         email: Email of the payroll department or administrator.
         phone: Company phone number.
         address: Address with keys: line1, line2, city, state, postal_code, country.
-        mailing_address: Envelope-only mailing address (not used for tax).
-            Same keys as address.
         principal_place_of_business: Workplace ID whose address prints on paystubs.
         pay_frequency: Default pay frequency — "weekly", "biweekly", "semimonthly",
             "monthly", "quarterly", or "annually".
@@ -251,8 +240,6 @@ async def update_company(
         start_date: Date the company will start using Check (YYYY-MM-DD).
         metadata: Arbitrary key-value object stored on the company.
         default_bank_account: ID of the company's default bank account.
-        clear_fields: Fields to remove, each sent to the API as null. Accepts
-            "mailing_address". A field listed here cannot also be given a value.
     """
     body = build_body(
         {},
@@ -265,7 +252,6 @@ async def update_company(
         email=email,
         phone=phone,
         address=address,
-        mailing_address=mailing_address,
         principal_place_of_business=principal_place_of_business,
         pay_frequency=pay_frequency,
         processing_period=processing_period,
@@ -273,7 +259,6 @@ async def update_company(
         metadata=metadata,
         default_bank_account=default_bank_account,
     )
-    apply_clear_fields(body, clear_fields, CLEARABLE_COMPANY_FIELDS)
     return await check_api_patch(ctx, api_path("companies", company_id), data=body)
 
 
