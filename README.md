@@ -4,7 +4,7 @@
 
 > **Terms of Service** — By using this MCP server to access the Check API, you agree to the [MCP Usage Terms](TERMS_OF_SERVICE.md), which are in addition to your existing agreement with Check.
 
-An [MCP](https://modelcontextprotocol.io/) server that wraps the [Check Payroll API](https://docs.checkhq.com/), providing 301 tools for managing companies, employees, contractors, payrolls, tax configuration, embedded components, and more.
+An [MCP](https://modelcontextprotocol.io/) server that wraps the [Check Payroll API](https://docs.checkhq.com/), providing 302 tools for managing companies, employees, contractors, payrolls, tax configuration, embedded components, and more.
 
 ## Quickstart
 
@@ -258,7 +258,7 @@ claude mcp add --transport http check https://mcp.sandbox.checkhq.com/check/mcp
 
 ## Available Tools
 
-301 tools organized across 23 categories. All list tools support `limit` and `cursor` parameters for cursor-based pagination — pass the `cursor` value from a previous response to fetch the next page.
+302 tools organized across 23 categories. All list tools support `limit` and `cursor` parameters for cursor-based pagination — pass the `cursor` value from a previous response to fetch the next page.
 
 ### Companies (26 tools)
 
@@ -387,7 +387,7 @@ claude mcp add --transport http check https://mcp.sandbox.checkhq.com/check/mcp
 | `delete_contractor_payment` | DELETE | Delete a contractor payment |
 | `get_contractor_payment_paper_check` | GET | Get paper check for a payment |
 
-### External Payrolls (8 tools)
+### External Payrolls (9 tools)
 
 | Tool | Method | Description |
 |---|---|---|
@@ -398,7 +398,8 @@ claude mcp add --transport http check https://mcp.sandbox.checkhq.com/check/mcp
 | `delete_external_payroll` | DELETE | Delete an external payroll |
 | `approve_external_payroll` | POST | Approve an external payroll |
 | `reopen_external_payroll` | POST | Reopen an external payroll |
-| `preview_external_payroll` | GET | Preview an external payroll |
+| `preview_external_payroll` | GET | Preview an external payroll (synchronous; API versions before 2026-10-01) |
+| `start_preview_external_payroll` | POST | Start an async external payroll preview (API version 2026-10-01 and later) |
 
 ### Corrections (18 tools)
 
