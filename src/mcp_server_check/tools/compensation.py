@@ -189,7 +189,7 @@ _benefits = Resource(
     id_param="benefit_id",
     id_description="The Check benefit ID.",
     description="employee benefits",
-    list_filters=["company", "employee", "include_external"],
+    list_filters=["company", "employee", "include_external", "include_deleted"],
     list_doc=(
         "List employee benefits for a company or for one employee. Pass company "
         "or employee, not both: the API rejects the pair with a 400."
@@ -209,6 +209,16 @@ _benefits = Resource(
             "include_external",
             bool,
             doc="Include external benefits. Defaults to false.",
+        ),
+        Field(
+            "include_deleted",
+            bool,
+            doc=(
+                "Include soft-deleted benefits in list results. Applies to list "
+                "requests only; set to true. Requires the provider feature flag "
+                "ALLOW_INCLUDE_DELETED_DEDUCTIONS_API. When true, each result may "
+                "include a read-only deleted_at timestamp."
+            ),
         ),
         Field(
             "benefit",
@@ -278,7 +288,7 @@ _post_tax_deductions = Resource(
     id_param="deduction_id",
     id_description="The Check post-tax deduction ID.",
     description="post-tax deductions",
-    list_filters=["company", "employee", "include_external"],
+    list_filters=["company", "employee", "include_external", "include_deleted"],
     list_doc=(
         "List post-tax deductions for a company or for one employee. Pass "
         "company or employee, not both: the API rejects the pair with a 400."
@@ -338,6 +348,16 @@ _post_tax_deductions = Resource(
             "include_external",
             bool,
             doc="Include external deductions. Defaults to false.",
+        ),
+        Field(
+            "include_deleted",
+            bool,
+            doc=(
+                "Include soft-deleted post-tax deductions in list results. Applies "
+                "to list requests only; set to true. Requires the provider feature "
+                "flag ALLOW_INCLUDE_DELETED_DEDUCTIONS_API. When true, each result may "
+                "include a read-only deleted_at timestamp."
+            ),
         ),
     ],
 )
