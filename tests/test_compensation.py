@@ -173,13 +173,18 @@ async def test_list_benefits_with_filters(mock_api, ctx):
         )
     )
     result = await list_benefits(
-        ctx, company="com_123", employee="emp_456", include_external=True
+        ctx,
+        company="com_123",
+        employee="emp_456",
+        include_external=True,
+        include_deleted=True,
     )
     assert result["results"] == [{"id": "ben_001"}]
     req = mock_api.get("/benefits").calls.last.request
     assert req.url.params["company"] == "com_123"
     assert req.url.params["employee"] == "emp_456"
     assert req.url.params["include_external"] == "true"
+    assert req.url.params["include_deleted"] == "true"
 
 
 @pytest.mark.anyio
@@ -191,12 +196,13 @@ async def test_list_post_tax_deductions_with_filters(mock_api, ctx):
         )
     )
     result = await list_post_tax_deductions(
-        ctx, company="com_123", include_external=True
+        ctx, company="com_123", include_external=True, include_deleted=True
     )
     assert result["results"] == [{"id": "ptd_001"}]
     req = mock_api.get("/post_tax_deductions").calls.last.request
     assert req.url.params["company"] == "com_123"
     assert req.url.params["include_external"] == "true"
+    assert req.url.params["include_deleted"] == "true"
 
 
 @pytest.mark.anyio
